@@ -1,0 +1,48 @@
+﻿export const FILTERS = [
+  // Normal
+  { name: "Normal", filter: "none" },
+  // Warm & Vibrant
+  { name: "Clarendon", filter: "contrast(1.2) saturate(1.35)" },
+  { name: "Juno", filter: "saturate(1.4) contrast(1.1) brightness(1.1)" },
+  { name: "Lark", filter: "contrast(0.9) saturate(1.1)" },
+  { name: "Gingham", filter: "brightness(1.05) hue-rotate(-10deg)" },
+  { name: "Valencia", filter: "sepia(0.08) contrast(1.08) brightness(1.08) saturate(1.1)" },
+  { name: "Lo-Fi", filter: "saturate(1.1) contrast(1.5)" },
+  { name: "Hefe", filter: "contrast(1.5) saturate(1.2) sepia(0.2)" },
+  { name: "Amaro", filter: "contrast(0.9) saturate(1.5) brightness(1.1)" },
+  { name: "Mayfair", filter: "contrast(1.1) saturate(1.1)" },
+  { name: "Rise", filter: "sepia(0.2) contrast(0.9) brightness(1.2) saturate(0.9)" },
+  { name: "Hudson", filter: "brightness(1.2) contrast(0.9) saturate(1.1)" },
+  { name: "Sierra", filter: "contrast(0.8) saturate(1.2) sepia(0.15)" },
+  { name: "X-Pro II", filter: "sepia(0.3) contrast(1.25) brightness(1.1) saturate(1.3)" },
+  // Cool & Moody
+  { name: "Ludwig", filter: "brightness(1.05) saturate(1.05) contrast(1.05)" },
+  { name: "Slumber", filter: "saturate(0.66) brightness(1.05)" },
+  { name: "Crema", filter: "sepia(0.5) contrast(1.25) brightness(1.15) saturate(0.9)" },
+  { name: "Aden", filter: "hue-rotate(-20deg) contrast(0.9) saturate(0.85) brightness(1.2)" },
+  { name: "Perpetua", filter: "contrast(1.1) brightness(1.25) saturate(1.1)" },
+  { name: "Reyes", filter: "sepia(0.22) brightness(1.1) contrast(0.85) saturate(0.75)" },
+  { name: "Ashby", filter: "sepia(0.5) contrast(1.2) saturate(1.8)" },
+  { name: "Charmes", filter: "sepia(0.25) contrast(1.25) brightness(1.25) saturate(1.35)" },
+  { name: "Vesper", filter: "sepia(0.35) contrast(1.15) brightness(1.2) saturate(1.3)" },
+  // Black & White
+  { name: "Moon", filter: "grayscale(1) contrast(1.1) brightness(1.1)" },
+  { name: "Inkwell", filter: "sepia(0.3) contrast(1.1) brightness(1.1) grayscale(1)" },
+  { name: "Willow", filter: "grayscale(0.5) contrast(0.95) brightness(0.9)" },
+  { name: "Stinson", filter: "contrast(0.75) saturate(0.85) brightness(1.15)" },
+  // Vintage & Retro
+  { name: "Nashville", filter: "sepia(0.2) contrast(1.2) brightness(1.05) saturate(1.2)" },
+  { name: "1977", filter: "contrast(1.1) brightness(1.1) saturate(1.3)" },
+  { name: "Kelvin", filter: "sepia(0.4) saturate(2.4) brightness(1.3) contrast(1)" },
+  { name: "Brannan", filter: "sepia(0.5) contrast(1.4)" },
+  { name: "Earlybird", filter: "sepia(0.2) contrast(1.25)" },
+  { name: "Sutro", filter: "sepia(0.4) contrast(1.2) brightness(0.9) saturate(1.4)" },
+  { name: "Toaster", filter: "sepia(0.4) contrast(1.5) brightness(0.9)" },
+  { name: "Walden", filter: "sepia(0.3) contrast(0.8) brightness(1.1) saturate(1.6)" },
+  { name: "Brooklyn", filter: "contrast(0.9) brightness(1.1)" },
+  { name: "Helena", filter: "sepia(0.2) contrast(1.05) brightness(1.05) saturate(1.15)" },
+  { name: "Skyline", filter: "contrast(1.25) brightness(1.25) saturate(1.2)" },
+  { name: "Dogpatch", filter: "contrast(1.5) brightness(1.1)" },
+  { name: "Ginza", filter: "sepia(0.25) contrast(1.15) brightness(1.2) saturate(1.35)" },
+  { name: "Maven", filter: "sepia(0.25) contrast(1.05) brightness(1.05) saturate(1.5)" }
+];
