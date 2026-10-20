@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { GlassCard } from "@/components/ui/glass-card";
-import { Heart, MessageCircle, Send, Bookmark, MoreHorizontal, Trash2, AlertCircle } from "lucide-react";
+import { Heart, MessageCircle, Send, Bookmark, MoreHorizontal, Trash2, AlertCircle, BadgeCheck } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
@@ -19,6 +19,9 @@ interface PostCardProps {
       id: string;
       username: string | null;
       image: string | null;
+      profile?: {
+        isVerified?: boolean;
+      } | null;
     };
     media: { url: string; type: string }[];
     _count: {
@@ -108,7 +111,12 @@ export function PostCard({ post, currentUserId }: PostCardProps) {
             </Avatar>
           </div>
           <div className="flex flex-col">
-            <span className="font-semibold text-sm hover:text-blue-400 transition-colors">{post.user.username}</span>
+            <span className="font-semibold text-sm hover:text-blue-400 transition-colors flex items-center gap-1">
+              {post.user.username}
+              {post.user.profile?.isVerified && (
+                <BadgeCheck className="w-4 h-4 text-blue-400 shrink-0" />
+              )}
+            </span>
           </div>
         </Link>
         
@@ -252,8 +260,11 @@ export function PostCard({ post, currentUserId }: PostCardProps) {
 
         {post.caption && (
           <div className="text-sm text-white/90 w-full break-words">
-            <Link href={`/${post.user.username}`} className="font-semibold mr-2 hover:text-blue-400 transition-colors">
-              {post.user.username}
+            <Link href={`/${post.user.username}`} className="font-semibold mr-2 hover:text-blue-400 transition-colors inline-flex items-center gap-1 align-baseline">
+              <span>{post.user.username}</span>
+              {post.user.profile?.isVerified && (
+                <BadgeCheck className="w-3.5 h-3.5 text-blue-400 shrink-0 inline" />
+              )}
             </Link>
             <span className="text-white/70">
               {post.caption.split(/(#[a-zA-Z0-9_]+)/g).map((part, i) => {

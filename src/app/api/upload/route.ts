@@ -29,8 +29,9 @@ const ALLOWED_MIME_TYPES: Record<string, string> = {
   "audio/x-m4a": "m4a"
 };
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB
+const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024; // 4.5 MB (Vercel Serverless Function payload limit)
+const MAX_IMAGE_BYTES = MAX_UPLOAD_BYTES;
+const MAX_VIDEO_BYTES = MAX_UPLOAD_BYTES;
 
 // Helper to generate a secure cleanup token bound to the filename and user
 function generateDeleteToken(filename: string, userId: string) {
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
 
     if (uploadedFile.size > maxSize) {
       return NextResponse.json(
-        { success: false, error: `File is too large. Maximum size is ${maxSize / (1024 * 1024)}MB.` },
+        { success: false, error: `File is too large. Maximum size is ${(maxSize / (1024 * 1024)).toFixed(1)}MB.` },
         { status: 422 }
       );
     }

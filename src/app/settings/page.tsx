@@ -138,6 +138,7 @@ function SectionCard({ title, children }: { title: string; children: React.React
 // ─── Nav Items ─────────────────────────────────────────────────────────────────
 const NAV_ITEMS = [
   { id: "account",      label: "Account",          icon: User },
+  { id: "verification", label: "Verification (Blue Tick)", icon: CheckCircle2 },
   { id: "privacy",      label: "Privacy",           icon: Lock },
   { id: "security",     label: "Security",          icon: Shield },
   { id: "notifications",label: "Notifications",     icon: Bell },
@@ -285,6 +286,10 @@ export default function SettingsPage() {
   };
 
   const navigateTo = (id: string) => {
+    if (id === "verification") {
+      router.push("/settings/verification");
+      return;
+    }
     setActiveSection(id);
     setMobileView("section");
   };
@@ -337,6 +342,25 @@ export default function SettingsPage() {
               icon={Info}
               title="Member Since"
               description={userData?.createdAt ? new Date(userData.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }) : "—"}
+            />
+            <SettingRow
+              icon={CheckCircle2}
+              title="Blue Tick Verification"
+              description={
+                profile?.isVerified
+                  ? "Verified Account • Active"
+                  : "Apply for verified badge & subscription (₹299/mo)"
+              }
+              right={
+                profile?.isVerified ? (
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
+                    Verified
+                  </span>
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-white/30" />
+                )
+              }
+              onClick={() => router.push("/settings/verification")}
             />
           </SectionCard>
 

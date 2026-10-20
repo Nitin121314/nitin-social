@@ -56,6 +56,8 @@ export function CreatePostFlow({ onComplete }: { onComplete: () => void }) {
     setStep("UPLOADING");
     try {
       const uploadedMedia = [];
+      const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024; // 4.5 MB Vercel Serverless Function limit
+
       for (const item of mediaItems) {
         let fileToUpload = item.originalFile;
         
@@ -64,9 +66,23 @@ export function CreatePostFlow({ onComplete }: { onComplete: () => void }) {
             const img = new Image();
             img.src = item.originalUrl;
             img.onload = () => {
+              const maxDim = 1920;
+              let targetWidth = img.width;
+              let targetHeight = img.height;
+
+              if (targetWidth > maxDim || targetHeight > maxDim) {
+                if (targetWidth > targetHeight) {
+                  targetHeight = Math.round((targetHeight * maxDim) / targetWidth);
+                  targetWidth = maxDim;
+                } else {
+                  targetWidth = Math.round((targetWidth * maxDim) / targetHeight);
+                  targetHeight = maxDim;
+                }
+              }
+
               const canvas = document.createElement("canvas");
-              canvas.width = img.width;
-              canvas.height = img.height;
+              canvas.width = targetWidth;
+              canvas.height = targetHeight;
               const ctx = canvas.getContext("2d");
               if (!ctx) return resolve(null);
               
@@ -79,18 +95,18 @@ export function CreatePostFlow({ onComplete }: { onComplete: () => void }) {
               if (adjustments.fade && adjustments.fade > 0) cssFilter += ` opacity(${100 - adjustments.fade / 2}%)`; 
               
               ctx.filter = cssFilter.trim() || "none";
-              ctx.drawImage(img, 0, 0, img.width, img.height);
+              ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
               ctx.filter = "none";
               
               if (item.editState.textElements) {
                 item.editState.textElements.forEach((t: any) => {
-                  const fontSize = (t.size / 100) * img.height; 
+                  const fontSize = (t.size / 100) * targetHeight; 
                   ctx.font = `bold ${fontSize}px "${t.font}"`;
                   ctx.fillStyle = t.color;
                   ctx.textAlign = 'center';
                   ctx.textBaseline = 'middle';
-                  const x = (t.x / 100) * img.width;
-                  const y = (t.y / 100) * img.height;
+                  const x = (t.x / 100) * targetWidth;
+                  const y = (t.y / 100) * targetHeight;
                   ctx.shadowColor = 'rgba(0,0,0,0.8)';
                   ctx.shadowBlur = 4;
                   ctx.shadowOffsetY = 2;
@@ -98,22 +114,71 @@ export function CreatePostFlow({ onComplete }: { onComplete: () => void }) {
                 });
               }
               
-              canvas.toBlob(b => resolve(b), item.originalFile.type || "image/jpeg", 0.95);
+              const exportType = item.originalFile.type || "image/jpeg";
+              const isPng = exportType === "image/png";
+              canvas.toBlob(
+                (b) => {
+                  if (b && isPng && b.size > MAX_UPLOAD_BYTES) {
+                    // Fallback to compressed JPEG if PNG exceeds the 4.5MB limit
+                    canvas.toBlob((fallbackBlob) => resolve(fallbackBlob || b), "image/jpeg", 0.82);
+                  } else {
+                    resolve(b);
+                  }
+                },
+                exportType,
+                isPng ? undefined : 0.82
+              );
             };
             img.onerror = () => resolve(null);
           });
           
           if (blob) {
-            fileToUpload = new File([blob], item.originalFile.name, { type: item.originalFile.type || "image/jpeg" });
+            fileToUpload = new File([blob], item.originalFile.name, { type: blob.type || item.originalFile.type || "image/jpeg" });
           }
         }
         
+        // Guard against files exceeding Vercel's 4.5MB request limit
+        if (fileToUpload.size > MAX_UPLOAD_BYTES) {
+          const sizeMb = (fileToUpload.size / (1024 * 1024)).toFixed(1);
+          throw new Error(
+            `"${fileToUpload.name || 'File'}" is ${sizeMb}MB, which exceeds the 4.5MB upload limit. Please select a smaller or shorter file.`
+          );
+        }
+
         const formData = new FormData();
         formData.append("file", fileToUpload);
         const upRes = await fetch("/api/upload", { method: "POST", body: formData });
+        
+        if (!upRes.ok) {
+          let errorMsg = `Upload failed (${upRes.status})`;
+          if (upRes.status === 413) {
+            errorMsg = "File is too large for upload (exceeds 4.5MB server limit). Please select a smaller or shorter file.";
+          } else {
+            const contentType = upRes.headers.get("content-type") || "";
+            if (contentType.includes("application/json")) {
+              try {
+                const errData = await upRes.json();
+                if (errData?.error) errorMsg = errData.error;
+              } catch {
+                // Ignore parse error, use default message
+              }
+            } else {
+              try {
+                const text = await upRes.text();
+                if (text && text.length < 200) errorMsg = text;
+              } catch {
+                // Ignore
+              }
+            }
+          }
+          throw new Error(errorMsg);
+        }
+
         const upData = await upRes.json();
         if (upData.url) {
           uploadedMedia.push({ url: upData.url, type: item.type });
+        } else {
+          throw new Error(upData.error || "Upload failed: No URL returned");
         }
       }
 
@@ -126,13 +191,23 @@ export function CreatePostFlow({ onComplete }: { onComplete: () => void }) {
         })
       });
 
-      if (!res.ok) throw new Error("Failed to create post");
+      if (!res.ok) {
+        let postError = "Failed to create post";
+        try {
+          const resData = await res.json();
+          if (resData?.error) postError = resData.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(postError);
+      }
       
       toast.success("Post created!");
       handleClose();
       router.refresh();
-    } catch (err) {
-      toast.error("Upload failed");
+    } catch (err: any) {
+      console.error("[Post publish error]", err);
+      toast.error(err?.message || "Upload failed");
       setStep("DETAILS");
     }
   };

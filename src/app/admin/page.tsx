@@ -2,7 +2,8 @@ import { db } from "@/server/db/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { Users, FileText, AlertTriangle, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+import { Users, FileText, AlertTriangle, ShieldCheck, CheckCircle2, ChevronRight } from "lucide-react";
 import { AdminReportActions } from "@/components/admin/AdminReportActions";
 
 export const metadata = {
@@ -27,11 +28,12 @@ export default async function AdminDashboard() {
     redirect("/");
   }
 
-  const [totalUsers, totalPosts, totalReels, totalReports] = await Promise.all([
+  const [totalUsers, totalPosts, totalReels, totalReports, pendingVerifications] = await Promise.all([
     db.user.count(),
     db.post.count(),
     db.reel.count(),
     db.report.count({ where: { status: "PENDING" } }),
+    db.verificationApplication.count({ where: { status: "UNDER_REVIEW" } }),
   ]);
 
   const recentReports = await db.report.findMany({
@@ -91,6 +93,41 @@ export default async function AdminDashboard() {
           <div className="text-4xl font-bold text-red-500 relative z-10 drop-shadow-md">{totalReports}</div>
         </div>
       </div>
+
+      {/* Blue Tick Verification Queue Quick Link */}
+      <Link
+        href="/admin/verifications"
+        className="block glass-panel p-6 rounded-3xl border border-blue-500/30 hover:border-blue-500/60 shadow-[0_0_20px_rgba(59,130,246,0.15)] relative overflow-hidden group mb-10 transition-all"
+      >
+        <div className="absolute inset-0 bg-gradient-to-r from-blue-600/10 via-purple-600/10 to-transparent z-0 pointer-events-none" />
+        <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="h-14 w-14 rounded-2xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400 group-hover:scale-105 transition-transform">
+              <CheckCircle2 className="h-8 w-8" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-bold text-white group-hover:text-blue-400 transition-colors">
+                  Blue Tick Verification Queue
+                </h2>
+                {pendingVerifications > 0 && (
+                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-500 text-white animate-pulse">
+                    {pendingVerifications} Pending
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-white/60 mt-1">
+                Review submitted government identity documents, verify external public presence, and manage approvals.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-bold text-blue-400 bg-blue-500/10 border border-blue-500/20 px-4 py-2 rounded-xl group-hover:bg-blue-500 group-hover:text-white transition-colors">
+            <span>Manage Applications</span>
+            <ChevronRight className="h-4 w-4" />
+          </div>
+        </div>
+      </Link>
 
       {/* Recent Reports */}
       <div className="glass-panel p-8 rounded-3xl border border-white/10 shadow-3d relative overflow-hidden">

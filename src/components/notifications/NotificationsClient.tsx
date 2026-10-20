@@ -4,7 +4,7 @@ import { useState, useMemo } from "react";
 import Link from "next/link";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { formatDistanceToNowStrict, isToday, isYesterday, isThisWeek } from "date-fns";
-import { Bell, Heart, MessageCircle, UserPlus, AtSign } from "lucide-react";
+import { Bell, Heart, MessageCircle, UserPlus, AtSign, CheckCircle2, AlertCircle, Shield } from "lucide-react";
 import FollowButton from "@/app/[username]/FollowButton";
 import Image from "next/image";
 
@@ -34,6 +34,12 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
         return <UserPlus className="w-3.5 h-3.5 text-white" />;
       case "MENTION":
         return <AtSign className="w-3.5 h-3.5 text-white" />;
+      case "VERIFICATION_APPROVED":
+        return <CheckCircle2 className="w-3.5 h-3.5 text-white" />;
+      case "VERIFICATION_REJECTED":
+        return <AlertCircle className="w-3.5 h-3.5 text-white" />;
+      case "VERIFICATION_PAID":
+        return <Shield className="w-3.5 h-3.5 text-white" />;
       default:
         return <Bell className="w-3.5 h-3.5 text-white" />;
     }
@@ -50,7 +56,12 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
         return "bg-green-500";
       case "FOLLOW":
       case "FOLLOW_ACCEPTED":
+      case "VERIFICATION_APPROVED":
         return "bg-blue-500";
+      case "VERIFICATION_REJECTED":
+        return "bg-red-500";
+      case "VERIFICATION_PAID":
+        return "bg-indigo-500";
       case "MENTION":
         return "bg-purple-500";
       default:
@@ -66,11 +77,17 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
       case "REEL_COMMENT": return "commented on your reel.";
       case "FOLLOW": return "started following you.";
       case "MENTION": return "mentioned you.";
+      case "VERIFICATION_APPROVED": return "Congratulations! Your Blue Tick verification was approved.";
+      case "VERIFICATION_REJECTED": return "Your Blue Tick verification application was not approved. Tap to view details.";
+      case "VERIFICATION_PAID": return "Your ₹299 verification fee was verified. Application is under review.";
       default: return "interacted with you.";
     }
   };
 
   const getLink = (notif: any) => {
+    if (notif.type?.startsWith("VERIFICATION_")) {
+      return "/settings/verification";
+    }
     if (!notif.sender) return "#";
     if (["FOLLOW", "FOLLOW_ACCEPTED"].includes(notif.type)) {
       return `/${notif.sender.username}`;
@@ -179,11 +196,11 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
                       `}
                     >
                       {/* Avatar & Icon */}
-                      <Link href={`/${sender?.username ?? ""}`} className="relative shrink-0 group">
+                      <Link href={sender?.username ? `/${sender.username}` : "/settings/verification"} className="relative shrink-0 group">
                         <Avatar className="h-11 w-11 border border-white/10 group-hover:opacity-80 transition-opacity">
-                          <AvatarImage src={sender?.image ?? ""} alt={sender?.username ?? ""} className="object-cover" />
-                          <AvatarFallback className="bg-zinc-800 text-white font-bold text-sm">
-                            {sender?.username?.[0]?.toUpperCase()}
+                          <AvatarImage src={sender?.image ?? ""} alt={sender?.username ?? "System"} className="object-cover" />
+                          <AvatarFallback className="bg-blue-600 text-white font-bold text-sm">
+                            {sender?.username?.[0]?.toUpperCase() ?? "N"}
                           </AvatarFallback>
                         </Avatar>
                         <div className={`absolute -bottom-1 -right-1 rounded-full p-[3px] border-2 border-black ${getIconContainerColor(notif.type)}`}>
@@ -195,7 +212,7 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
                       <Link href={getLink(notif)} className="flex-1 min-w-0 flex flex-col justify-center">
                         <div className="text-[14px] text-white/90 leading-snug">
                           <span className="font-bold text-white hover:underline mr-1">
-                            {sender?.username ?? "Someone"}
+                            {sender?.username ?? (notif.type?.startsWith("VERIFICATION_") ? "Nitin Social" : "Someone")}
                           </span>
                           <span className="text-white/80">
                             {getMessageText(notif.type)}
