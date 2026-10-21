@@ -13,6 +13,7 @@ model User {
   username          String?              @unique
   email             String?              @unique
   emailVerified     DateTime?
+  mobileVerified    DateTime?
   image             String?
   password          String?
   createdAt         DateTime             @default(now())
@@ -640,6 +641,12 @@ model PendingSignup {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   otpSentAt      DateTime
+  mobileOtpHash  String?
+  emailOtpHash   String?
+  mobileVerified Boolean   @default(false)
+  emailVerified  Boolean   @default(false)
+
+  @@index([expiresAt])
 }
 
 // ==========================================

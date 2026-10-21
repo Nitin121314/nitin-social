@@ -14,6 +14,14 @@ export function generateRandom4DigitOtp(): string {
 }
 
 /**
+ * Generates a random cryptographically secure EXACTLY 6-digit OTP between 100000 and 999999.
+ * Used for signup verification flows.
+ */
+export function generateRandom6DigitOtp(): string {
+  return crypto.randomInt(100000, 1000000).toString();
+}
+
+/**
  * Normalizes a phone number to E.164 format (+91XXXXXXXXXX for Indian numbers).
  */
 export function normalizeToE164(phone: string): string {
