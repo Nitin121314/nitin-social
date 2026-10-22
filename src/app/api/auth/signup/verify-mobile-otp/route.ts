@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
-import { checkTwilioVerification, normalizeToE164 } from "@/lib/otp-service";
+import { checkTwilioSignupVerification, normalizeToE164 } from "@/lib/otp-service";
 import { isDevOtpMode } from "@/lib/env";
 
 export async function POST(req: Request) {
@@ -96,7 +96,7 @@ export async function POST(req: Request) {
     } else {
       if (pendingRecord.mobileOtpHash === "TWILIO_VERIFY") {
         try {
-          const status = await checkTwilioVerification(pendingRecord.mobileNumber, cleanOtp);
+          const status = await checkTwilioSignupVerification(pendingRecord.mobileNumber, cleanOtp);
           isApproved = status === "approved";
         } catch (twilioErr: any) {
           console.error("[Twilio Verify Check Error]:", twilioErr?.message || "Verification check failed");

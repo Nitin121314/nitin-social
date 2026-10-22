@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
-import { generateRandom6DigitOtp, sendTwilioVerification } from "@/lib/otp-service";
+import { generateRandom6DigitOtp, sendTwilioSignupVerification } from "@/lib/otp-service";
 import { sendEmailVerificationOtp } from "@/lib/email-service";
 import { checkRateLimit, hashIdentifier, getClientIp } from "@/lib/rate-limit";
 import { isDevOtpMode } from "@/lib/env";
@@ -133,7 +133,7 @@ export async function POST(req: Request) {
         console.log(`[DEV OTP] Resent Mobile Signup OTP for ${pendingRecord.mobileNumber}: ${otp}`);
       } else {
         try {
-          await sendTwilioVerification(pendingRecord.mobileNumber);
+          await sendTwilioSignupVerification(pendingRecord.mobileNumber);
         } catch (twilioErr: any) {
           console.error("[Twilio Resend Error]:", twilioErr?.message || "Failed to trigger SMS resend");
           return NextResponse.json(

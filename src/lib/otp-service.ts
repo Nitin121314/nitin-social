@@ -89,3 +89,61 @@ export async function checkTwilioVerification(
 
   return (verificationCheck.status as "approved" | "pending" | "canceled" | "failed") || "failed";
 }
+
+/**
+ * Helper to obtain an authenticated Twilio client and dedicated Signup Verify Service SID.
+ * Strictly requires TWILIO_VERIFY_SIGNUP_SERVICE_SID (no fallback to recovery service).
+ */
+function getTwilioSignupVerifyConfig() {
+  const accountSid = process.env.TWILIO_ACCOUNT_SID;
+  const authToken = process.env.TWILIO_AUTH_TOKEN;
+  const serviceSid = process.env.TWILIO_VERIFY_SIGNUP_SERVICE_SID;
+
+  if (!accountSid || !authToken || !serviceSid) {
+    throw new Error(
+      "Twilio Signup Verify credentials are not configured. Please set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SIGNUP_SERVICE_SID in your .env file."
+    );
+  }
+
+  return { accountSid, authToken, serviceSid };
+}
+
+/**
+ * Sends a 6-digit SMS OTP for signup verification using dedicated Twilio Verify service.
+ */
+export async function sendTwilioSignupVerification(to: string): Promise<void> {
+  const { accountSid, authToken, serviceSid } = getTwilioSignupVerifyConfig();
+
+  const twilio = (await import("twilio")).default;
+  const client = twilio(accountSid, authToken);
+
+  await client.verify.v2
+    .services(serviceSid)
+    .verifications.create({
+      to,
+      channel: "sms",
+    });
+}
+
+/**
+ * Verifies a 6-digit signup OTP using dedicated Twilio Verify service.
+ */
+export async function checkTwilioSignupVerification(
+  to: string,
+  code: string
+): Promise<"approved" | "pending" | "canceled" | "failed"> {
+  const { accountSid, authToken, serviceSid } = getTwilioSignupVerifyConfig();
+
+  const twilio = (await import("twilio")).default;
+  const client = twilio(accountSid, authToken);
+
+  const verificationCheck = await client.verify.v2
+    .services(serviceSid)
+    .verificationChecks.create({
+      to,
+      code,
+    });
+
+  return (verificationCheck.status as "approved" | "pending" | "canceled" | "failed") || "failed";
+}
+

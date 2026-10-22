@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
-import { normalizeToE164, generateRandom6DigitOtp, sendTwilioVerification } from "@/lib/otp-service";
+import { normalizeToE164, generateRandom6DigitOtp, sendTwilioSignupVerification } from "@/lib/otp-service";
 import { checkRateLimit, hashIdentifier, getClientIp } from "@/lib/rate-limit";
 import { isDevOtpMode } from "@/lib/env";
 
@@ -198,7 +198,7 @@ export async function POST(req: Request) {
       console.log(`[DEV OTP] Mobile Signup OTP for ${e164Phone}: ${devOtp}`);
     } else {
       try {
-        await sendTwilioVerification(e164Phone);
+        await sendTwilioSignupVerification(e164Phone);
       } catch (smsError: any) {
         console.error("[Twilio Verify Dispatch Error]:", smsError?.message || "Failed to trigger SMS");
         return NextResponse.json(
