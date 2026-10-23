@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { getPersonalizedFeedPosts } from "@/server/queries/feed";
 import { getPersonalizedStories } from "@/server/queries/stories";
 
-import { InfiniteFeed } from "@/components/feed/InfiniteFeed";
+import { FeedView, type FeedPostType } from "@/components/feed/FeedView";
 
 export default async function FeedPage() {
   const session = await getServerSession(authOptions);
@@ -19,19 +19,16 @@ export default async function FeedPage() {
   // Fetch secure personalized stories
   const userStories = await getPersonalizedStories(session.user.id);
 
-  // Fetch secure personalized posts (first page)
-  const formattedPosts = await getPersonalizedFeedPosts(session.user.id, 20);
+  // Fetch secure personalized posts (first page: default "all")
+  const formattedPosts = (await getPersonalizedFeedPosts(session.user.id, 20, undefined, "all")) as FeedPostType[];
   const initialNextCursor = formattedPosts.length === 20 ? formattedPosts[formattedPosts.length - 1].id : undefined;
 
   return (
-    <div className="mx-auto max-w-xl py-4 md:py-8 pb-32">
-      <StoryTray userStories={userStories} currentUserId={session.user.id} />
-      
-      <InfiniteFeed 
-        initialPosts={formattedPosts} 
-        currentUserId={session.user.id} 
-        initialNextCursor={initialNextCursor} 
-      />
-    </div>
+    <FeedView
+      initialPosts={formattedPosts}
+      initialNextCursor={initialNextCursor}
+      currentUserId={session.user.id}
+      userStories={userStories}
+    />
   );
 }

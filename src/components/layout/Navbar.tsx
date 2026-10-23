@@ -52,13 +52,9 @@ export function Navbar() {
         <Link href="/reels" className={`p-2 flex flex-col items-center justify-center transition-colors ${pathname === '/reels' ? 'text-white' : 'text-zinc-400'}`}>
           <Film className="h-6 w-6" />
         </Link>
-        <CreatePostModal />
         <Link href="/messages" className={`p-2 flex flex-col items-center justify-center transition-colors ${pathname === '/messages' ? 'text-white' : 'text-zinc-400'}`}>
           <MessageCircle className="h-6 w-6" />
         </Link>
-        <div className="p-2 flex flex-col items-center justify-center">
-          <NotificationsDropdown />
-        </div>
         
         {session?.user && (
           <>
