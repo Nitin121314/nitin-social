@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Home, Compass, Film, MessageCircle, Search } from "lucide-react";
-import { CreatePostModal } from "@/components/feed/CreatePostModal";
+import { Home, Film, MessageCircle, Search, PlusSquare } from "lucide-react";
 import { NotificationsDropdown } from "@/components/layout/notifications/NotificationsDropdown";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { BrandIcon } from "@/components/ui/BrandIcon";
@@ -108,7 +107,17 @@ export function Navbar() {
         {/* Actions */}
         <div className="flex flex-col gap-2">
           <NotificationsDropdown showLabel />
-          <CreatePostModal showLabel />
+          <Link
+            href="/create"
+            className={`relative flex items-center gap-4 p-3 rounded-xl transition-all group ${
+              pathname === "/create" ? "font-bold text-white bg-white/10" : "hover:bg-white/10 text-white/70 hover:text-white"
+            } lg:justify-start justify-center`}
+            title="Create"
+            aria-label="Create new post"
+          >
+            <PlusSquare className={`h-6 w-6 shrink-0 transition-transform group-hover:scale-105 ${pathname === "/create" ? "text-white" : ""}`} />
+            <span className={`text-base hidden lg:block ${pathname === "/create" ? "text-white" : ""}`}>Create</span>
+          </Link>
         </div>
       </nav>
 

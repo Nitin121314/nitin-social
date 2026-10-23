@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CreatePostModal } from "@/components/feed/CreatePostModal";
+import Link from "next/link";
 import { NotificationsDropdown } from "@/components/layout/notifications/NotificationsDropdown";
 import {
   DropdownMenu,
@@ -9,7 +9,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ChevronDown, Check, Globe, UserCheck, Users } from "lucide-react";
+import { ChevronDown, Check, Globe, UserCheck, Users, PlusSquare } from "lucide-react";
 import type { FeedFilterType } from "@/server/queries/feed";
 
 export interface TopHeaderProps {
@@ -37,7 +37,13 @@ export function TopHeader({
       <div className="max-w-xl mx-auto h-14 px-3 sm:px-4 flex items-center justify-between">
         {/* LEFT: Create Post Button */}
         <div className="flex items-center justify-start w-12 shrink-0">
-          <CreatePostModal />
+          <Link
+            href="/create"
+            className="shrink-0 text-white hover:bg-white/10 transition-colors inline-flex items-center justify-center group h-10 w-10 rounded-full p-0"
+            aria-label="Create new post"
+          >
+            <PlusSquare className="h-6 w-6 shrink-0 group-hover:scale-105 transition-transform" />
+          </Link>
         </div>
 
         {/* CENTER: Clickable "Nitin" Brand Dropdown */}
