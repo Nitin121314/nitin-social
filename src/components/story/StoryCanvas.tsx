@@ -214,7 +214,7 @@ export function StoryCanvas({
     >
       <div 
         id="story-export-canvas" 
-        className="relative w-auto h-auto max-w-full max-h-full aspect-[9/16] overflow-hidden shadow-2xl flex items-center justify-center"
+        className="relative h-full w-auto max-w-full aspect-[9/16] overflow-hidden shadow-2xl flex items-center justify-center"
       >
         
         {/* Base Media */}
