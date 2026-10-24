@@ -423,16 +423,24 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
                 <h2 className="text-xl font-bold mb-2">Create Story</h2>
                 <p className="text-sm text-white/50 mb-6 max-w-xs mx-auto">Share a photo or video that disappears after 24 hours.</p>
               </div>
-              <Button onClick={() => fileInputRef.current?.click()} className="bg-blue-500 hover:bg-blue-600 rounded-full px-8 py-6 font-bold shadow-lg text-md w-full">
-                Add photo or video
-              </Button>
-              <input 
-                type="file" 
-                ref={fileInputRef} 
-                onChange={handleFileSelect} 
-                accept="image/*,video/*" 
-                className="hidden" 
-              />
+              <div className="relative w-full overflow-hidden rounded-full group">
+                <Button 
+                  type="button"
+                  tabIndex={-1}
+                  className="bg-blue-500 group-hover:bg-blue-600 rounded-full px-8 py-6 font-bold shadow-lg text-md w-full pointer-events-none transition-colors"
+                >
+                  Add photo or video
+                </Button>
+                <input 
+                  type="file" 
+                  ref={fileInputRef} 
+                  onChange={handleFileSelect} 
+                  onClick={(e) => { (e.target as HTMLInputElement).value = ""; }}
+                  accept="image/*,video/*" 
+                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10" 
+                  aria-label="Add photo or video"
+                />
+              </div>
             </div>
           ) : (
             <StoryCanvas 
