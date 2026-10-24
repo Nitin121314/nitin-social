@@ -1,9 +1,12 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { X, Type, Music, Sticker, Wand2, SlidersHorizontal, Crop, PenTool, Check, Image as ImageIcon, Undo, Redo, Loader2 } from "lucide-react";
+import { useSession } from "next-auth/react";
+import { X, Type, Music, Sticker, Wand2, SlidersHorizontal, Crop, PenTool, Check, Image as ImageIcon, Undo, Redo, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { StoryCanvas, StoryLayer, Stroke, MediaSettings } from "./StoryCanvas";
 import { TextToolPanel, StickerToolPanel, DrawToolPanel, FilterToolPanel, EditToolPanel, CropToolPanel, AudioToolPanel, SelectedAudioState } from "./StoryToolPanels";
@@ -29,7 +32,12 @@ const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   objectFit: "contain", backgroundColor: "#000000", scale: 1, rotation: 0, x: 0, y: 0
 };
 
+const emptySubscribe = () => () => {};
+
 export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
+  const { data: session } = useSession();
+  const isMounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [activeTool, setActiveTool] = useState<Tool>(null);
@@ -383,11 +391,11 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
     saveHistoryState(layers, strokes, mediaSettings);
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || !isMounted) return null;
 
   const activeLayer = layers.find(l => l.id === activeLayerId) || null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden z-[60] bg-black text-white flex flex-col sm:p-4">
       {/* Mobile-first full screen, on desktop we can center it in a container */}
       <div className="flex-1 min-h-0 w-full max-w-md mx-auto bg-zinc-950 sm:rounded-2xl sm:border sm:border-white/10 overflow-hidden relative flex flex-col shadow-2xl">
@@ -476,6 +484,25 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
             />
           )}
 
+          {/* RIGHT-SIDE VERTICAL TOOL RAIL */}
+          {selectedFile && !activeTool && (
+            <div className="absolute right-2 sm:right-3 top-4 z-30 flex flex-col items-center gap-1.5 sm:gap-2 max-h-[85%] overflow-y-auto no-scrollbar pointer-events-auto">
+              <ToolButton icon={<Type />} label="Text" onClick={() => { setActiveTool("text"); if (!activeLayerId && layers.length === 0) handleAddText(); }} />
+              <ToolButton icon={<Music />} label="Audio" onClick={() => {
+                if (!selectedAudio) {
+                  setShowAudioPicker(true);
+                } else {
+                  setActiveTool("audio");
+                }
+              }} />
+              <ToolButton icon={<Sticker />} label="Sticker" onClick={() => setActiveTool("sticker")} />
+              <ToolButton icon={<Wand2 />} label="Filter" onClick={() => setActiveTool("filter")} />
+              <ToolButton icon={<SlidersHorizontal />} label="Edit" onClick={() => setActiveTool("edit")} />
+              <ToolButton icon={<Crop />} label="Ratio" onClick={() => setActiveTool("crop")} />
+              <ToolButton icon={<PenTool />} label="Draw" onClick={() => setActiveTool("draw")} />
+            </div>
+          )}
+
           {/* ACTIVE TOOL PANEL OVERLAY */}
           {activeTool && selectedFile && (
             <div className="absolute inset-x-2 sm:inset-x-0 bottom-2 sm:bottom-0 h-[60dvh] max-h-[450px] bg-zinc-950/95 backdrop-blur-xl border border-white/10 sm:border-b-0 rounded-3xl sm:rounded-b-none p-4 sm:p-6 shadow-2xl flex flex-col animate-in slide-in-from-bottom-8 duration-300 z-50 pointer-events-auto">
@@ -483,8 +510,9 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
                 <h3 className="text-lg font-bold capitalize">{activeTool} Tool</h3>
                 <div className="flex gap-2">
                   {activeTool === "text" && <Button size="sm" variant="secondary" onClick={handleAddText}>+ Add Text</Button>}
-                  <button onClick={handleCloseTool} className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors">
-                    <Check className="h-5 w-5" />
+                  <button onClick={handleCloseTool} className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors text-sm font-medium text-white">
+                    <Check className="h-4 w-4" />
+                    <span>Done</span>
                   </button>
                 </div>
               </div>
@@ -515,33 +543,34 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
           )}
         </div>
 
-        {/* BOTTOM CONTROLS */}
+        {/* BOTTOM PUBLISH BAR */}
         {selectedFile && !activeTool && (
-          <div className="flex-shrink-0 bg-gradient-to-t from-black via-black/95 to-transparent pt-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))] sm:pb-6 px-4 z-20 flex flex-col gap-2.5 sm:gap-3">
-            <div className="flex justify-around items-center px-1 overflow-x-auto no-scrollbar gap-1 sm:gap-2">
-              <ToolButton icon={<Type />} label="Text" onClick={() => { setActiveTool("text"); if (!activeLayerId && layers.length === 0) handleAddText(); }} />
-              <ToolButton icon={<Music />} label="Audio" onClick={() => {
-                if (!selectedAudio) {
-                  setShowAudioPicker(true);
-                } else {
-                  setActiveTool("audio");
-                }
-              }} />
-              <ToolButton icon={<Sticker />} label="Sticker" onClick={() => setActiveTool("sticker")} />
-              <ToolButton icon={<Wand2 />} label="Filter" onClick={() => setActiveTool("filter")} />
-              <ToolButton icon={<SlidersHorizontal />} label="Edit" onClick={() => setActiveTool("edit")} />
-              <ToolButton icon={<Crop />} label="Ratio" onClick={() => setActiveTool("crop")} />
-              <ToolButton icon={<PenTool />} label="Draw" onClick={() => setActiveTool("draw")} />
-            </div>
-            
-            <Button disabled={isPublishing} onClick={handleAddToStory} className="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-full py-5 sm:py-6 text-md shadow-[0_0_20px_rgba(59,130,246,0.3)] shrink-0">
+          <div className="flex-shrink-0 bg-gradient-to-t from-black via-black/95 to-transparent pt-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))] sm:pb-5 px-4 z-20 flex items-center justify-center">
+            <Button
+              disabled={isPublishing}
+              onClick={handleAddToStory}
+              className="w-full bg-blue-500 hover:bg-blue-600 active:scale-[0.99] text-white font-bold rounded-full py-5 sm:py-6 text-sm sm:text-base shadow-[0_0_20px_rgba(59,130,246,0.35)] shrink-0 flex items-center justify-center gap-2.5"
+            >
               {isPublishing ? (
                 <>
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                  Publishing...
+                  Sharing to Your Story...
                 </>
               ) : (
-                "Add to Story"
+                <>
+                  <div className="relative flex items-center justify-center">
+                    <Avatar className="h-6 w-6 border border-white/60">
+                      <AvatarImage src={session?.user?.image || ""} className="object-cover" />
+                      <AvatarFallback className="bg-zinc-800 text-[10px] text-white font-semibold">
+                        {session?.user?.name?.[0]?.toUpperCase() || "U"}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="absolute -bottom-1 -right-1 bg-white text-blue-600 rounded-full p-0.5 shadow-sm">
+                      <Plus className="h-2 w-2 stroke-[3]" />
+                    </div>
+                  </div>
+                  <span>Your Story</span>
+                </>
               )}
             </Button>
           </div>
@@ -586,17 +615,26 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </div>,
+    document.body
   );
 }
 
 function ToolButton({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="flex flex-col items-center gap-1 p-1.5 sm:p-2 min-w-[48px] sm:min-w-[56px] shrink-0 group transition-transform active:scale-95">
-      <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-black/40 backdrop-blur-md flex items-center justify-center border border-white/10 group-hover:bg-white/20 transition-colors shadow-lg">
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className="flex flex-col items-center gap-0.5 p-1 min-w-[44px] shrink-0 group transition-transform active:scale-90"
+    >
+      <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center border border-white/15 text-white shadow-lg group-hover:bg-white/20 group-hover:border-white/30 transition-colors">
         {React.cloneElement(icon as React.ReactElement<{ className?: string }>, { className: "h-4 w-4 sm:h-5 sm:w-5 text-white drop-shadow-md" })}
       </div>
-      <span className="text-[10px] font-medium text-white/80 group-hover:text-white drop-shadow-md">{label}</span>
+      <span className="text-[9px] font-medium text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] tracking-tight">
+        {label}
+      </span>
     </button>
   );
 }
