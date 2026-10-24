@@ -388,12 +388,12 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
   const activeLayer = layers.find(l => l.id === activeLayerId) || null;
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden z-50 bg-black text-white flex flex-col sm:p-4">
+    <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden z-[60] bg-black text-white flex flex-col sm:p-4">
       {/* Mobile-first full screen, on desktop we can center it in a container */}
       <div className="flex-1 min-h-0 w-full max-w-md mx-auto bg-zinc-950 sm:rounded-2xl sm:border sm:border-white/10 overflow-hidden relative flex flex-col shadow-2xl">
         
         {/* HEADER */}
-        <div className="absolute top-0 left-0 right-0 z-20 flex justify-between items-center p-4 pt-[max(1rem,env(safe-area-inset-top,0px))] sm:p-4 bg-gradient-to-b from-black/60 to-transparent">
+        <div className="flex-shrink-0 z-20 flex justify-between items-center px-4 py-2 pt-[max(0.75rem,env(safe-area-inset-top,0px))] sm:py-3 bg-gradient-to-b from-black/80 to-transparent">
           <div className="flex gap-4">
             <button onClick={handleClose} className="p-2 bg-black/40 hover:bg-black/60 rounded-full backdrop-blur-sm transition-colors">
               <X className="h-6 w-6 text-white" />
@@ -413,7 +413,7 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
         </div>
 
         {/* MEDIA PREVIEW AREA */}
-        <div className={`flex-1 min-h-0 relative flex flex-col bg-zinc-900 justify-center items-center overflow-hidden ${selectedFile ? "pt-16 sm:pt-20 pb-36 sm:pb-44 px-2 sm:px-4" : ""}`}>
+        <div className="flex-1 min-h-0 relative flex flex-col bg-zinc-900 justify-center items-center overflow-hidden px-2 sm:px-4">
           {!selectedFile ? (
             <div className="text-center p-6 space-y-6">
               <div className="w-24 h-24 bg-zinc-800 rounded-full mx-auto flex items-center justify-center border-4 border-zinc-700 shadow-xl">
@@ -515,10 +515,10 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
           )}
         </div>
 
-        {/* BOTTOM TOOLBAR */}
+        {/* BOTTOM CONTROLS */}
         {selectedFile && !activeTool && (
-          <div className="bg-gradient-to-t from-black via-black/80 to-transparent pt-4 sm:pt-12 pb-[max(1rem,env(safe-area-inset-bottom,0px))] sm:pb-6 px-4 absolute bottom-0 left-0 right-0 z-20">
-            <div className="flex justify-around items-center mb-3 sm:mb-6 px-2 overflow-x-auto no-scrollbar gap-2">
+          <div className="flex-shrink-0 bg-gradient-to-t from-black via-black/95 to-transparent pt-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))] sm:pb-6 px-4 z-20 flex flex-col gap-2.5 sm:gap-3">
+            <div className="flex justify-around items-center px-1 overflow-x-auto no-scrollbar gap-1 sm:gap-2">
               <ToolButton icon={<Type />} label="Text" onClick={() => { setActiveTool("text"); if (!activeLayerId && layers.length === 0) handleAddText(); }} />
               <ToolButton icon={<Music />} label="Audio" onClick={() => {
                 if (!selectedAudio) {
@@ -534,7 +534,7 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
               <ToolButton icon={<PenTool />} label="Draw" onClick={() => setActiveTool("draw")} />
             </div>
             
-            <Button disabled={isPublishing} onClick={handleAddToStory} className="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-full py-5 sm:py-6 text-md shadow-[0_0_20px_rgba(59,130,246,0.3)]">
+            <Button disabled={isPublishing} onClick={handleAddToStory} className="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-full py-5 sm:py-6 text-md shadow-[0_0_20px_rgba(59,130,246,0.3)] shrink-0">
               {isPublishing ? (
                 <>
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />
@@ -592,9 +592,9 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
 
 function ToolButton({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="flex flex-col items-center gap-1.5 p-2 min-w-[60px] group transition-transform active:scale-95">
-      <div className="h-10 w-10 rounded-full bg-black/40 backdrop-blur-md flex items-center justify-center border border-white/10 group-hover:bg-white/20 transition-colors shadow-lg">
-        {React.cloneElement(icon as React.ReactElement<{ className?: string }>, { className: "h-5 w-5 text-white drop-shadow-md" })}
+    <button onClick={onClick} className="flex flex-col items-center gap-1 p-1.5 sm:p-2 min-w-[48px] sm:min-w-[56px] shrink-0 group transition-transform active:scale-95">
+      <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-full bg-black/40 backdrop-blur-md flex items-center justify-center border border-white/10 group-hover:bg-white/20 transition-colors shadow-lg">
+        {React.cloneElement(icon as React.ReactElement<{ className?: string }>, { className: "h-4 w-4 sm:h-5 sm:w-5 text-white drop-shadow-md" })}
       </div>
       <span className="text-[10px] font-medium text-white/80 group-hover:text-white drop-shadow-md">{label}</span>
     </button>
