@@ -46,6 +46,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Recipient not found" }, { status: 404 });
     }
 
+    const blockCheck = await db.blockedUser.findFirst({
+      where: {
+        OR: [
+          { blockerId: session.user.id, blockedId: receiverId },
+          { blockerId: receiverId, blockedId: session.user.id },
+        ],
+      },
+      select: { id: true },
+    });
+
+    if (blockCheck) {
+      return NextResponse.json({ error: "You cannot call this user" }, { status: 403 });
+    }
+
     const call = await db.call.create({
       data: {
         callerId: session.user.id,

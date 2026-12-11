@@ -1,24 +1,217 @@
 "use client";
 
 import { format } from "date-fns";
-import { Check, CheckCheck, Play, Pause, Reply } from "lucide-react";
-import Image from "next/image";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  CheckCheck,
+  Pause,
+  Phone,
+  Play,
+  Reply,
+  Video,
+  X,
+} from "lucide-react";
 import { useState, useRef } from "react";
 
+export type CallEventOutcome = "ANSWERED" | "MISSED" | "DECLINED" | "CANCELLED" | "FAILED";
+
+export interface CallEventPayload {
+  callId: string;
+  callType: "AUDIO" | "VIDEO";
+  outcome: CallEventOutcome;
+  callerId: string;
+  receiverId: string;
+  durationSeconds: number | null;
+  startedAt: string;
+  endedAt: string;
+}
+
+const VALID_CALL_OUTCOMES = new Set<CallEventOutcome>([
+  "ANSWERED",
+  "MISSED",
+  "DECLINED",
+  "CANCELLED",
+  "FAILED",
+]);
+
+export function parseCallEvent(rawContent: unknown): CallEventPayload | null {
+  if (typeof rawContent !== "string" || !rawContent.trim().startsWith("{")) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(rawContent) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const callType = parsed.callType;
+    const outcome = parsed.outcome;
+    const callerId = parsed.callerId;
+    const receiverId = parsed.receiverId;
+    const callId = parsed.callId;
+
+    if (
+      typeof callId !== "string" ||
+      (callType !== "AUDIO" && callType !== "VIDEO") ||
+      typeof outcome !== "string" ||
+      !VALID_CALL_OUTCOMES.has(outcome as CallEventOutcome) ||
+      typeof callerId !== "string" ||
+      typeof receiverId !== "string"
+    ) {
+      return null;
+    }
+
+    const durationSeconds =
+      typeof parsed.durationSeconds === "number" && Number.isFinite(parsed.durationSeconds)
+        ? Math.max(0, Math.floor(parsed.durationSeconds))
+        : null;
+
+    return {
+      callId,
+      callType,
+      outcome: outcome as CallEventOutcome,
+      callerId,
+      receiverId,
+      durationSeconds,
+      startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : "",
+      endedAt: typeof parsed.endedAt === "string" ? parsed.endedAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function formatCallDuration(seconds: number): string {
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safeSeconds / 60).toString().padStart(2, "0");
+  const secs = (safeSeconds % 60).toString().padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+export interface BubbleMessage {
+  id: string;
+  senderId: string;
+  content?: string | null;
+  mediaUrl?: string | null;
+  mediaType?: string | null;
+  createdAt: string | Date;
+  replyTo?: {
+    content?: string | null;
+    sender?: { username?: string | null } | null;
+  } | null;
+  [key: string]: unknown;
+}
+
 interface MessageBubbleProps {
-  message: any;
+  message: BubbleMessage;
+  currentUserId?: string;
   isMe: boolean;
   isRead: boolean;
   showReadStatus: boolean;
-  onReply: (msg: any) => void;
+  onReply: (msg: BubbleMessage) => void;
   onMediaClick: (url: string, type: "image" | "video") => void;
 }
 
-export default function MessageBubble({ message, isMe, isRead, showReadStatus, onReply, onMediaClick }: MessageBubbleProps) {
+export default function MessageBubble({
+  message,
+  currentUserId,
+  isMe,
+  isRead,
+  showReadStatus,
+  onReply,
+  onMediaClick,
+}: MessageBubbleProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
+
+  if (message.mediaType === "call_event") {
+    const callEvent = parseCallEvent(message.content);
+    if (callEvent) {
+      const isOutgoing = currentUserId ? callEvent.callerId === currentUserId : isMe;
+      const isVideo = callEvent.callType === "VIDEO";
+      const eventDateRaw = callEvent.startedAt || callEvent.endedAt || message.createdAt;
+      const parsedDate = new Date(eventDateRaw);
+      const formattedDate = Number.isNaN(parsedDate.getTime())
+        ? format(new Date(message.createdAt), "d MMM, h:mm a")
+        : format(parsedDate, "d MMM, h:mm a");
+
+      const showDuration =
+        callEvent.outcome === "ANSWERED" && callEvent.durationSeconds !== null;
+
+      const isNegativeOutcome =
+        callEvent.outcome === "MISSED" ||
+        callEvent.outcome === "DECLINED" ||
+        callEvent.outcome === "FAILED";
+
+      const statusLabel = (() => {
+        switch (callEvent.outcome) {
+          case "ANSWERED":
+            return `${isOutgoing ? "Outgoing" : "Incoming"} · Answered`;
+          case "MISSED":
+            return "Missed call";
+          case "DECLINED":
+            return "Declined";
+          case "CANCELLED":
+            return `${isOutgoing ? "Outgoing" : "Incoming"} · Cancelled`;
+          case "FAILED":
+            return "Failed";
+        }
+      })();
+
+      return (
+        <div className="flex justify-center my-2">
+          <div
+            className={`flex items-start gap-3 px-4 py-3 rounded-2xl border backdrop-blur-sm max-w-[300px] shadow-sm ${
+              isNegativeOutcome
+                ? "bg-red-950/30 border-red-500/20 text-white"
+                : "bg-zinc-900/90 border-white/10 text-white"
+            }`}
+          >
+            <div
+              className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                isNegativeOutcome
+                  ? "bg-red-500/15 text-red-400"
+                  : "bg-emerald-500/15 text-emerald-400"
+              }`}
+            >
+              {isVideo ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="text-[14px] font-semibold leading-tight text-white">
+                {isVideo ? "Video call" : "Audio call"}
+              </span>
+              <span
+                className={`flex items-center gap-1 text-[12px] font-medium mt-1 ${
+                  isNegativeOutcome ? "text-red-400" : "text-white/75"
+                }`}
+              >
+                {callEvent.outcome === "MISSED" ? (
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                ) : callEvent.outcome === "DECLINED" || callEvent.outcome === "FAILED" ? (
+                  <X className="w-3.5 h-3.5 shrink-0" />
+                ) : isOutgoing ? (
+                  <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{statusLabel}</span>
+              </span>
+              <span className="text-[11px] text-white/45 mt-1">
+                {formattedDate}
+                {showDuration && callEvent.durationSeconds !== null
+                  ? ` · ${formatCallDuration(callEvent.durationSeconds)}`
+                  : ""}
+              </span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
 
   const formatTime = (seconds: number) => {
     if (isNaN(seconds) || !isFinite(seconds)) return "0:00";
@@ -86,7 +279,7 @@ export default function MessageBubble({ message, isMe, isRead, showReadStatus, o
               {message.mediaType === "image" && (
                 <div 
                   className="relative cursor-pointer hover:opacity-90 transition-opacity"
-                  onClick={() => onMediaClick(message.mediaUrl, "image")}
+                  onClick={() => onMediaClick(message.mediaUrl as string, "image")}
                 >
                   <img src={message.mediaUrl} alt="Image" className="max-w-[250px] max-h-[300px] object-cover rounded-xl" />
                 </div>
@@ -94,7 +287,7 @@ export default function MessageBubble({ message, isMe, isRead, showReadStatus, o
               {message.mediaType === "video" && (
                 <div 
                   className="relative cursor-pointer bg-black rounded-xl overflow-hidden"
-                  onClick={() => onMediaClick(message.mediaUrl, "video")}
+                  onClick={() => onMediaClick(message.mediaUrl as string, "video")}
                 >
                   <video src={message.mediaUrl} className="max-w-[250px] max-h-[300px] object-cover" />
                   <div className="absolute inset-0 flex items-center justify-center bg-black/20">

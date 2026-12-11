@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 
 import ChatHeader from "./ChatHeader";
 import MessageComposer from "./MessageComposer";
-import MessageBubble from "./MessageBubble";
+import MessageBubble, { BubbleMessage, parseCallEvent } from "./MessageBubble";
 import ConversationInfoPanel from "./ConversationInfoPanel";
 import MediaViewer from "./MediaViewer";
 import CallUI, { CallRecord, CallUser } from "./CallUI";
@@ -20,14 +20,13 @@ interface ChatMember {
   user?: CallUser | null;
 }
 
-interface ChatMessage {
+interface ChatMessage extends BubbleMessage {
   id: string;
   senderId: string;
   content?: string | null;
   mediaUrl?: string | null;
   mediaType?: string | null;
   createdAt: string | Date;
-  [key: string]: unknown;
 }
 
 interface InitialConversation {
@@ -68,7 +67,19 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
   const [activeCall, setActiveCall] = useState<CallRecord | null>(null);
 
   const displayedMessages = searchQuery
-    ? messages.filter((m) => m.content?.toLowerCase().includes(searchQuery.toLowerCase()))
+    ? messages.filter((m) => {
+        if (m.mediaType === "call_event") {
+          const event = parseCallEvent(m.content);
+          if (!event) return false;
+          const label = [
+            event.callType === "VIDEO" ? "video call" : "audio call",
+            event.outcome.toLowerCase(),
+            event.callerId === currentUserId ? "outgoing" : "incoming",
+          ].join(" ");
+          return label.includes(searchQuery.toLowerCase());
+        }
+        return m.content?.toLowerCase().includes(searchQuery.toLowerCase());
+      })
     : messages;
 
   // Realtime polling
@@ -116,6 +127,12 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
       // Ignore transient polling errors
     }
   }, [activeCall, otherMemberId, currentUserId]);
+
+  const fetchNewMessagesRef = useRef(fetchNewMessages);
+
+  useEffect(() => {
+    fetchNewMessagesRef.current = fetchNewMessages;
+  }, [fetchNewMessages]);
 
   useEffect(() => {
     const messageInterval = setInterval(fetchNewMessages, 3000);
@@ -174,6 +191,7 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
 
   const handleEndCall = useCallback(() => {
     setActiveCall(null);
+    void fetchNewMessagesRef.current();
   }, []);
 
   return (
@@ -230,6 +248,7 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
                 <MessageBubble
                   key={msg.id}
                   message={msg}
+                  currentUserId={currentUserId}
                   isMe={isMe}
                   isRead={isRead}
                   showReadStatus={showReadStatus}

@@ -44,8 +44,9 @@ const RTC_CONFIGURATION: RTCConfiguration = {
   iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
 };
 
-const TERMINAL_STATUSES = new Set(["REJECTED", "ENDED", "MISSED"]);
+const TERMINAL_STATUSES = new Set(["REJECTED", "ENDED", "MISSED", "FAILED"]);
 const SIGNAL_LOOKBACK_MS = 2000;
+const RING_TIMEOUT_MS = 35000;
 
 function parseSignalPayload(rawPayload: unknown): Record<string, unknown> | null {
   try {
@@ -79,6 +80,7 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
   const signalCursorRef = useRef<string | null>(null);
   const statusIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const signalIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const mountSessionRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -135,6 +137,11 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
     if (signalIntervalRef.current) {
       clearInterval(signalIntervalRef.current);
       signalIntervalRef.current = null;
+    }
+
+    if (ringTimeoutRef.current) {
+      clearTimeout(ringTimeoutRef.current);
+      ringTimeoutRef.current = null;
     }
 
     if (localStreamRef.current) {
@@ -226,7 +233,10 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
   );
 
   const terminateCall = useCallback(
-    async (targetStatus: "ENDED" | "REJECTED", reason: "ended" | "rejected" | "failed") => {
+    async (
+      targetStatus: "ENDED" | "REJECTED" | "MISSED" | "FAILED",
+      reason: "ended" | "rejected" | "missed" | "failed"
+    ) => {
       if (isTerminatedRef.current) return;
       isTerminatedRef.current = true;
       cleanup();
@@ -281,7 +291,14 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
       if (!payload) return;
 
       if (signal.type === "HANGUP") {
-        const message = payload.reason === "rejected" ? "Call declined" : "Call ended";
+        const message =
+          payload.reason === "rejected"
+            ? "Call declined"
+            : payload.reason === "missed"
+              ? "Call missed"
+              : payload.reason === "failed"
+                ? "Call failed"
+                : "Call ended";
         finishLocally(message);
         return;
       }
@@ -321,7 +338,7 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
         } catch (err: unknown) {
           console.error("Failed to handle OFFER:", err);
           toast.error("Failed to connect call");
-          void terminateCall("ENDED", "failed");
+          void terminateCall("FAILED", "failed");
         }
         return;
       }
@@ -347,7 +364,7 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
         } catch (err: unknown) {
           console.error("Failed to handle ANSWER:", err);
           toast.error("Failed to connect call");
-          void terminateCall("ENDED", "failed");
+          void terminateCall("FAILED", "failed");
         }
         return;
       }
@@ -515,7 +532,7 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
           setConnectionState("connecting");
         } else if (pc.connectionState === "failed") {
           toast.error("Call connection failed");
-          void terminateCall("ENDED", "failed");
+          void terminateCall("FAILED", "failed");
         }
       };
 
@@ -593,7 +610,7 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
       }
       console.error("Caller WebRTC setup error:", err);
       toast.error("Could not access camera/microphone");
-      void terminateCall("ENDED", "failed");
+      void terminateCall("FAILED", "failed");
     }
   }, [
     flushOutgoingIceCandidates,
@@ -631,7 +648,7 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
       }
       console.error("Receiver WebRTC setup error:", err);
       toast.error("Could not access camera/microphone");
-      void terminateCall("ENDED", "failed");
+      void terminateCall("FAILED", "failed");
     }
   }, [setupPeerConnectionAndMedia, startSignalPolling, terminateCall]);
 
@@ -706,6 +723,8 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
           finishLocally("Call ended");
         } else if (remoteStatus === "MISSED") {
           finishLocally("Call missed");
+        } else if (remoteStatus === "FAILED") {
+          finishLocally("Call failed");
         }
       } catch {
         // Ignore transient status polling errors
@@ -724,6 +743,31 @@ export default function CallUI({ currentUserId, recipient, call, onEndCall }: Ca
       }
     };
   }, [call.id, status, finishLocally]);
+
+  // Caller-side unanswered ring timeout -> marks call MISSED
+  useEffect(() => {
+    if (!isCaller || status !== "RINGING" || isTerminatedRef.current) return;
+    const expectedSession = mountSessionRef.current;
+
+    ringTimeoutRef.current = setTimeout(() => {
+      if (
+        !isMountedRef.current ||
+        isTerminatedRef.current ||
+        mountSessionRef.current !== expectedSession
+      ) {
+        return;
+      }
+      toast.info("No answer");
+      void terminateCall("MISSED", "missed");
+    }, RING_TIMEOUT_MS);
+
+    return () => {
+      if (ringTimeoutRef.current) {
+        clearTimeout(ringTimeoutRef.current);
+        ringTimeoutRef.current = null;
+      }
+    };
+  }, [isCaller, status, terminateCall]);
 
   const acceptCall = async () => {
     if (isTerminatedRef.current) return;
