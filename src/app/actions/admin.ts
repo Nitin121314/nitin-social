@@ -69,11 +69,29 @@ export async function deleteReportedContentAction(reportId: string, entityType: 
 }
 
 export async function banUserAction(userId: string) {
-  await requireAdmin();
-  
-  // Note: We don't delete the user to preserve integrity, we would mark them banned.
-  // We can just add `isBanned` to User or we can restrict them.
-  // Since we don't have isBanned, we could change their password or role to "BANNED".
+  const adminUser = await requireAdmin();
+
+  if (!userId || typeof userId !== "string") {
+    throw new Error("Invalid user ID");
+  }
+
+  if (adminUser.id === userId) {
+    throw new Error("You cannot ban your own account");
+  }
+
+  const targetUser = await db.user.findUnique({
+    where: { id: userId },
+    select: { id: true, role: true },
+  });
+
+  if (!targetUser) {
+    throw new Error("User not found");
+  }
+
+  if (targetUser.role === "ADMIN") {
+    throw new Error("Cannot ban an ADMIN account");
+  }
+
   await db.user.update({
     where: { id: userId },
     data: { role: "BANNED" }

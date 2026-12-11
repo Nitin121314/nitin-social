@@ -1,4 +1,4 @@
-import { NextAuthOptions } from "next-auth";
+import { NextAuthOptions, type Session } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { db } from "@/server/db/prisma";
 import { compare } from "bcryptjs";
@@ -67,6 +67,7 @@ export const authOptions: NextAuthOptions = {
               image: true,
               password: true,
               mobileNumber: true,
+              role: true,
             },
           });
         } catch (error: any) {
@@ -94,6 +95,10 @@ export const authOptions: NextAuthOptions = {
           throw new Error("Incorrect password. Try again");
         }
 
+        if (user.role === "BANNED") {
+          throw new Error("Unable to sign in");
+        }
+
         return {
           id:       user.id,
           email:    user.email ?? user.mobileNumber ?? "",
@@ -110,7 +115,36 @@ export const authOptions: NextAuthOptions = {
         if (user) {
           token.id       = user.id;
           token.username = (user as { username?: string | null }).username ?? null;
+          delete token.revoked;
+          return token;
         }
+
+        if (token.revoked) {
+          return { revoked: true };
+        }
+
+        const userId =
+          typeof token.id === "string"
+            ? token.id
+            : typeof token.sub === "string"
+              ? token.sub
+              : null;
+
+        if (!userId) {
+          return { revoked: true };
+        }
+
+        const dbUser = await db.user.findUnique({
+          where: { id: userId },
+          select: { role: true, username: true },
+        });
+
+        if (!dbUser || dbUser.role === "BANNED") {
+          return { revoked: true };
+        }
+
+        token.id       = userId;
+        token.username = dbUser.username ?? null;
         return token;
       } catch (error) {
         console.error("JWT Callback Error:", error);
@@ -119,8 +153,12 @@ export const authOptions: NextAuthOptions = {
     },
     async session({ token, session }) {
       try {
-        if (token && session.user) {
-          session.user.id       = token.id as string;
+        if (!token || token.revoked || typeof token.id !== "string" || !token.id) {
+          return {} as Session;
+        }
+
+        if (session.user) {
+          session.user.id       = token.id;
           session.user.username = (token.username as string | null | undefined) ?? null;
         }
         return session;

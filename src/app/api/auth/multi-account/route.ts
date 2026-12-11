@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { decode } from "next-auth/jwt";
+import { db } from "@/server/db/prisma";
 
 async function getActiveTokenString() {
   const cookieStore = await cookies();
@@ -33,7 +34,7 @@ export async function GET() {
   const response = NextResponse.json({ accounts });
 
   // Sync active token to its fragment cookie
-  if (activeDecoded && activeDecoded.id) {
+  if (activeDecoded && activeDecoded.id && !activeDecoded.revoked) {
     response.cookies.set(`${PREFIX}${activeDecoded.id}`, activeRawToken!, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
@@ -48,7 +49,7 @@ export async function GET() {
     if (cookie.name.startsWith(PREFIX)) {
       try {
         const decoded = await decode({ token: cookie.value, secret: SECRET });
-        if (decoded && decoded.id) {
+        if (decoded && decoded.id && !decoded.revoked) {
           const isCurrent = activeDecoded?.id === decoded.id;
           // Avoid pushing duplicates if we are syncing the active token right now
           if (!accounts.some(a => a.id === decoded.id)) {
@@ -86,7 +87,7 @@ export async function POST(req: Request) {
       const activeRawToken = await getActiveTokenString();
       if (activeRawToken) {
         const activeDecoded = await decode({ token: activeRawToken, secret: SECRET });
-        if (activeDecoded?.id) {
+        if (activeDecoded?.id && !activeDecoded.revoked) {
           response.cookies.set(`${PREFIX}${activeDecoded.id}`, activeRawToken, {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
@@ -100,15 +101,30 @@ export async function POST(req: Request) {
     }
 
     if (action === "switch") {
-      if (!userId) return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+      if (!userId || typeof userId !== "string") {
+        return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+      }
       const savedToken = cookieStore.get(`${PREFIX}${userId}`)?.value;
       if (!savedToken) return NextResponse.json({ error: "Saved account not found" }, { status: 404 });
 
       // Verify it's still valid
       const decoded = await decode({ token: savedToken, secret: SECRET });
-      if (!decoded || !decoded.id) {
-        response.cookies.delete(`${PREFIX}${userId}`);
-        return NextResponse.json({ error: "Token expired or invalid" }, { status: 401 });
+      if (!decoded || typeof decoded.id !== "string" || !decoded.id || decoded.revoked) {
+        const invalidRes = NextResponse.json({ error: "Token expired or invalid" }, { status: 401 });
+        invalidRes.cookies.delete(`${PREFIX}${userId}`);
+        return invalidRes;
+      }
+
+      // Verify target user exists and is not BANNED before restoring session
+      const targetUser = await db.user.findUnique({
+        where: { id: decoded.id },
+        select: { id: true, role: true },
+      });
+
+      if (!targetUser || targetUser.role === "BANNED") {
+        const bannedRes = NextResponse.json({ error: "Unable to switch account" }, { status: 403 });
+        bannedRes.cookies.delete(`${PREFIX}${userId}`);
+        return bannedRes;
       }
 
       // Overwrite active session
