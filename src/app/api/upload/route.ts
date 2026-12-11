@@ -41,6 +41,11 @@ function generateDeleteToken(filename: string, userId: string) {
     .digest("hex");
 }
 
+// Helper to resolve the public Vercel Blob token at runtime
+function getBlobToken() {
+  return process.env.NITIN_PUBLIC_READ_WRITE_TOKEN || process.env.BLOB_READ_WRITE_TOKEN;
+}
+
 export async function POST(req: Request) {
   try {
     const session = await getServerSession(authOptions);
@@ -87,13 +92,15 @@ export async function POST(req: Request) {
 
     // Path-traversal-safe UUID filename
     const filename = `${uuidv4()}.${ext}`;
+    const blobToken = getBlobToken();
     let url: string;
 
-    if (process.env.BLOB_READ_WRITE_TOKEN) {
+    if (blobToken) {
       // Production: Upload to Vercel Blob persistent cloud storage
       const blob = await put(filename, uploadedFile, {
         access: "public",
         addRandomSuffix: false,
+        token: blobToken,
       });
       url = blob.url;
     } else {
@@ -148,7 +155,8 @@ export async function DELETE(req: Request) {
         return NextResponse.json({ success: false, error: "Unauthorized deletion attempt" }, { status: 403 });
       }
 
-      await del(url);
+      const blobToken = getBlobToken();
+      await del(url, { token: blobToken });
       return NextResponse.json({ success: true });
     }
 
