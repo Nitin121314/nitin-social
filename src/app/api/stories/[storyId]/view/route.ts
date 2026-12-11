@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { canAccessStoryContent } from "@/server/privacy";
 
 export async function POST(
   _req: Request,
@@ -18,10 +19,27 @@ export async function POST(
     // Prevent viewing own story from counting, optional, but standard.
     const story = await db.story.findUnique({
       where: { id: storyId },
-      select: { userId: true }
+      select: {
+        userId: true,
+        expiresAt: true,
+        user: {
+          select: {
+            profile: { select: { isPrivate: true } },
+            settings: { select: { storyPrivacy: true } },
+          },
+        },
+      },
     });
 
     if (!story) return NextResponse.json({ success: false, error: "Story not found" }, { status: 404 });
+
+    const storyAccess = await canAccessStoryContent(session.user.id, story);
+    if (!storyAccess.allowed) {
+      return NextResponse.json(
+        { success: false, error: storyAccess.error || "Forbidden" },
+        { status: storyAccess.status }
+      );
+    }
     
     if (story.userId !== session.user.id) {
       // Create view tracking record idempotently via upsert or find first

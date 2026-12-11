@@ -4,6 +4,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
 import { getReels } from "@/server/queries/reels";
+import { canAccessAuthorContent } from "@/server/privacy";
+import { createNotification } from "@/server/notifications";
 import { revalidatePath } from "next/cache";
 
 export async function fetchReelsAction(page: number) {
@@ -59,6 +61,22 @@ export async function toggleReelLikeAction(reelId: string) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new Error("Unauthorized");
 
+  const reel = await db.reel.findUnique({
+    where: { id: reelId },
+    select: {
+      userId: true,
+      user: { select: { profile: { select: { isPrivate: true } } } },
+    },
+  });
+  if (!reel) throw new Error("Reel not found");
+
+  const access = await canAccessAuthorContent(
+    session.user.id,
+    reel.userId,
+    Boolean(reel.user.profile?.isPrivate)
+  );
+  if (!access.allowed) throw new Error("Forbidden");
+
   const existingLike = await db.reelLike.findUnique({
     where: { reelId_userId: { reelId, userId: session.user.id } }
   });
@@ -68,17 +86,13 @@ export async function toggleReelLikeAction(reelId: string) {
     return { liked: false };
   } else {
     await db.reelLike.create({ data: { reelId, userId: session.user.id } });
-    
-    // Notify
-    const reel = await db.reel.findUnique({ where: { id: reelId }, select: { userId: true } });
-    if (reel && reel.userId !== session.user.id) {
-      await db.notification.create({
-        data: {
-          recipientId: reel.userId,
-          senderId: session.user.id,
-          type: "REEL_LIKE",
-          entityId: reelId,
-        }
+
+    if (reel.userId !== session.user.id) {
+      await createNotification({
+        recipientId: reel.userId,
+        senderId: session.user.id,
+        type: "REEL_LIKE",
+        entityId: reelId,
       });
     }
 
@@ -89,6 +103,22 @@ export async function toggleReelLikeAction(reelId: string) {
 export async function toggleReelSaveAction(reelId: string) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new Error("Unauthorized");
+
+  const reel = await db.reel.findUnique({
+    where: { id: reelId },
+    select: {
+      userId: true,
+      user: { select: { profile: { select: { isPrivate: true } } } },
+    },
+  });
+  if (!reel) throw new Error("Reel not found");
+
+  const access = await canAccessAuthorContent(
+    session.user.id,
+    reel.userId,
+    Boolean(reel.user.profile?.isPrivate)
+  );
+  if (!access.allowed) throw new Error("Forbidden");
 
   const existingSave = await db.reelSave.findUnique({
     where: { reelId_userId: { reelId, userId: session.user.id } }

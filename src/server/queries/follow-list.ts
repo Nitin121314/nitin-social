@@ -1,18 +1,41 @@
 "use server";
 
 import { db } from "@/server/db/prisma";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+import { canAccessAuthorContent, getBlockedUserIds } from "@/server/privacy";
 
 export async function getFollowers(username: string) {
   try {
+    const normalizedUsername = decodeURIComponent(username).toLowerCase().trim();
     const user = await db.user.findUnique({
-      where: { username },
-      select: { id: true },
+      where: { username: normalizedUsername },
+      select: {
+        id: true,
+        profile: { select: { isPrivate: true } },
+      },
     });
 
     if (!user) return [];
 
+    const session = await getServerSession(authOptions);
+    const viewerId = session?.user?.id ?? null;
+
+    const access = await canAccessAuthorContent(
+      viewerId,
+      user.id,
+      Boolean(user.profile?.isPrivate)
+    );
+    if (!access.allowed) return [];
+
+    const blockedIds = await getBlockedUserIds(viewerId);
+
     const followers = await db.follow.findMany({
-      where: { followingId: user.id },
+      where: {
+        followingId: user.id,
+        status: "ACCEPTED",
+        ...(blockedIds.length > 0 ? { followerId: { notIn: blockedIds } } : {}),
+      },
       include: {
         follower: {
           select: {
@@ -20,13 +43,13 @@ export async function getFollowers(username: string) {
             name: true,
             username: true,
             image: true,
-          }
-        }
+          },
+        },
       },
-      orderBy: { createdAt: "desc" }
+      orderBy: { createdAt: "desc" },
     });
 
-    return followers.map(f => f.follower);
+    return followers.map((f) => f.follower);
   } catch (error) {
     console.error("Failed to get followers:", error);
     return [];
@@ -35,15 +58,35 @@ export async function getFollowers(username: string) {
 
 export async function getFollowing(username: string) {
   try {
+    const normalizedUsername = decodeURIComponent(username).toLowerCase().trim();
     const user = await db.user.findUnique({
-      where: { username },
-      select: { id: true },
+      where: { username: normalizedUsername },
+      select: {
+        id: true,
+        profile: { select: { isPrivate: true } },
+      },
     });
 
     if (!user) return [];
 
+    const session = await getServerSession(authOptions);
+    const viewerId = session?.user?.id ?? null;
+
+    const access = await canAccessAuthorContent(
+      viewerId,
+      user.id,
+      Boolean(user.profile?.isPrivate)
+    );
+    if (!access.allowed) return [];
+
+    const blockedIds = await getBlockedUserIds(viewerId);
+
     const following = await db.follow.findMany({
-      where: { followerId: user.id },
+      where: {
+        followerId: user.id,
+        status: "ACCEPTED",
+        ...(blockedIds.length > 0 ? { followingId: { notIn: blockedIds } } : {}),
+      },
       include: {
         following: {
           select: {
@@ -51,13 +94,13 @@ export async function getFollowing(username: string) {
             name: true,
             username: true,
             image: true,
-          }
-        }
+          },
+        },
       },
-      orderBy: { createdAt: "desc" }
+      orderBy: { createdAt: "desc" },
     });
 
-    return following.map(f => f.following);
+    return following.map((f) => f.following);
   } catch (error) {
     console.error("Failed to get following:", error);
     return [];
@@ -66,17 +109,24 @@ export async function getFollowing(username: string) {
 
 export async function getBulkFollowingStatus(currentUserId: string, targetUserIds: string[]) {
   if (!currentUserId || !targetUserIds.length) return {};
-  
+
   try {
+    const session = await getServerSession(authOptions);
+    if (!session?.user?.id || session.user.id !== currentUserId) {
+      return {};
+    }
+
     const follows = await db.follow.findMany({
       where: {
-        followerId: currentUserId,
-        followingId: { in: targetUserIds }
-      }
+        followerId: session.user.id,
+        followingId: { in: targetUserIds },
+        status: "ACCEPTED",
+      },
+      select: { followingId: true },
     });
 
     const followingMap: Record<string, boolean> = {};
-    follows.forEach(f => {
+    follows.forEach((f) => {
       followingMap[f.followingId] = true;
     });
 

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { canAccessStoryContent } from "@/server/privacy";
+import { createNotification } from "@/server/notifications";
 
 export async function POST(
   req: Request,
@@ -17,24 +19,26 @@ export async function POST(
 
     const story = await db.story.findUnique({
       where: { id: storyId },
-      select: { userId: true }
+      select: {
+        userId: true,
+        expiresAt: true,
+        user: {
+          select: {
+            profile: { select: { isPrivate: true } },
+            settings: { select: { storyPrivacy: true } },
+          },
+        },
+      },
     });
 
     if (!story) return NextResponse.json({ success: false, error: "Not found" }, { status: 404 });
 
-    // Block check
-    if (story.userId !== session.user.id) {
-      const isBlocked = await db.blockedUser.findFirst({
-        where: {
-          OR: [
-            { blockerId: session.user.id, blockedId: story.userId },
-            { blockerId: story.userId, blockedId: session.user.id }
-          ]
-        }
-      });
-      if (isBlocked) {
-        return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
-      }
+    const storyAccess = await canAccessStoryContent(session.user.id, story);
+    if (!storyAccess.allowed) {
+      return NextResponse.json(
+        { success: false, error: storyAccess.error || "Forbidden" },
+        { status: storyAccess.status }
+      );
     }
 
     // Toggle like
@@ -60,13 +64,11 @@ export async function POST(
       
       // Notify owner if not self
       if (story.userId !== session.user.id) {
-        await db.notification.create({
-          data: {
-            type: "STORY_LIKE",
-            recipientId: story.userId,
-            senderId: session.user.id,
-            entityId: storyId
-          }
+        await createNotification({
+          type: "STORY_LIKE",
+          recipientId: story.userId,
+          senderId: session.user.id,
+          entityId: storyId
         });
       }
       return NextResponse.json({ success: true, liked: true });

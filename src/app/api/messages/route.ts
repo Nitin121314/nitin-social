@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { isBlockedBetween } from "@/server/privacy";
 
 export async function GET(req: Request) {
   try {
@@ -59,8 +60,25 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { targetUserId } = body;
 
-    if (!targetUserId) {
+    if (!targetUserId || typeof targetUserId !== "string") {
       return NextResponse.json({ success: false, error: "Target user ID required" }, { status: 400 });
+    }
+
+    if (targetUserId === session.user.id) {
+      return NextResponse.json({ success: false, error: "Cannot message yourself" }, { status: 400 });
+    }
+
+    const targetUser = await db.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true },
+    });
+
+    if (!targetUser) {
+      return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+    }
+
+    if (await isBlockedBetween(session.user.id, targetUserId)) {
+      return NextResponse.json({ success: false, error: "You cannot message this user" }, { status: 403 });
     }
 
     // Check if a 1-on-1 conversation already exists

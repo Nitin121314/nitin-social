@@ -1,4 +1,5 @@
 import { db } from "@/server/db/prisma";
+import { canAccessAuthorContent } from "@/server/privacy";
 
 export async function getReels(userId: string, skip = 0, limit = 10) {
   // 1. Get blocked/muted users
@@ -17,9 +18,9 @@ export async function getReels(userId: string, skip = 0, limit = 10) {
   });
   const mutedUserIds = mutedRecords.map(r => r.mutedId);
 
-  // 2. Get users this user is following
+  // 2. Get accepted users this user is following
   const followingRecords = await db.follow.findMany({
-    where: { followerId: userId },
+    where: { followerId: userId, status: "ACCEPTED" },
     select: { followingId: true }
   });
   const followingIds = followingRecords.map(r => r.followingId);
@@ -71,32 +72,13 @@ export async function getProfileReels(username: string, currentUserId: string, s
 
   if (!targetUser) return null;
 
-  // Privacy Check
-  if (targetUser.profile?.isPrivate && currentUserId !== targetUser.id) {
-    const follow = await db.follow.findUnique({
-      where: {
-        followerId_followingId: {
-          followerId: currentUserId,
-          followingId: targetUser.id
-        }
-      }
-    });
-    if (!follow) return []; // return empty if private and not following
-  }
-
-  // Block check
-  if (currentUserId) {
-    const isBlocked = await db.blockedUser.findFirst({
-      where: {
-        OR: [
-          { blockerId: currentUserId, blockedId: targetUser.id },
-          { blockerId: targetUser.id, blockedId: currentUserId }
-        ]
-      }
-    });
-
-    if (isBlocked) return [];
-  }
+  // Privacy & Block Check (requires ACCEPTED follow if private, and no bidirectional block)
+  const access = await canAccessAuthorContent(
+    currentUserId || null,
+    targetUser.id,
+    Boolean(targetUser.profile?.isPrivate)
+  );
+  if (!access.allowed) return [];
 
   const reels = await db.reel.findMany({
     skip,

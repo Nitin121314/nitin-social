@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { canAccessAuthorContent } from "@/server/privacy";
 
 export async function GET(
   _req: Request,
@@ -38,24 +39,20 @@ export async function GET(
       return NextResponse.json({ success: false, error: "Post not found" }, { status: 404 });
     }
 
-    // Privacy check
-    if (post.user.profile?.isPrivate && session?.user?.id !== post.userId) {
-      if (!session?.user?.id) {
-         return NextResponse.json({ success: false, error: "Post is private" }, { status: 403 });
+    // Privacy & Block check (requires ACCEPTED follow if private)
+    const access = await canAccessAuthorContent(
+      session?.user?.id,
+      post.userId,
+      Boolean(post.user.profile?.isPrivate)
+    );
+    if (!access.allowed) {
+      if (access.reason === "unauthenticated") {
+        return NextResponse.json({ success: false, error: "Post is private" }, { status: 403 });
       }
-      
-      const follow = await db.follow.findUnique({
-        where: {
-          followerId_followingId: {
-            followerId: session.user.id,
-            followingId: post.userId
-          }
-        }
-      });
-      
-      if (!follow) {
-        return NextResponse.json({ success: false, error: "Post is private and you do not follow the author" }, { status: 403 });
-      }
+      return NextResponse.json(
+        { success: false, error: "Post is private or unavailable" },
+        { status: 403 }
+      );
     }
 
     // Optional: add boolean to tell client if current user liked/saved it

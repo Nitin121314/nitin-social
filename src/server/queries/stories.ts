@@ -11,9 +11,9 @@ export async function getPersonalizedStories(userId: string) {
     r.blockerId === userId ? r.blockedId : r.blockerId
   );
 
-  // 2. Get following
+  // 2. Get accepted following
   const followingRecords = await db.follow.findMany({
-    where: { followerId: userId },
+    where: { followerId: userId, status: "ACCEPTED" },
     select: { followingId: true }
   });
   const followingIds = followingRecords.map(r => r.followingId);

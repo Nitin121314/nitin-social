@@ -3,6 +3,7 @@ import { getProfileReels } from "@/server/queries/reels";
 import { notFound } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { isBlockedBetween } from "@/server/privacy";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -73,8 +74,8 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
       },
       _count: {
         select: {
-          followers: true,
-          following: true,
+          followers: { where: { status: "ACCEPTED" } },
+          following: { where: { status: "ACCEPTED" } },
           posts: true,
           reels: true,
         },
@@ -90,9 +91,15 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
   const isOwnProfile = session?.user?.id === userProfile.id;
   const isPrivate    = userProfile.profile?.isPrivate ?? false;
 
-  // ── 5. Follow status ─────────────────────────────────────────────────
-  let isFollowing = false;
-  if (session?.user?.id && !isOwnProfile) {
+  // ── 5. Block & Follow status ──────────────────────────────────────────
+  const isBlocked =
+    session?.user?.id && !isOwnProfile
+      ? await isBlockedBetween(session.user.id, userProfile.id)
+      : false;
+
+  let isAcceptedFollower = false;
+  let hasFollowRow = false;
+  if (session?.user?.id && !isOwnProfile && !isBlocked) {
     const followRecord = await db.follow.findUnique({
       where: {
         followerId_followingId: {
@@ -100,12 +107,14 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
           followingId: userProfile.id,
         },
       },
+      select: { status: true },
     });
-    isFollowing = !!followRecord;
+    hasFollowRow = !!followRecord;
+    isAcceptedFollower = followRecord?.status === "ACCEPTED";
   }
 
-  // ── 6. Fetch posts (only if public or own profile) ────────────────────
-  const canSeePosts = isOwnProfile || !isPrivate || isFollowing;
+  // ── 6. Fetch posts (only if not blocked and public/accepted/own) ──────
+  const canSeePosts = !isBlocked && (isOwnProfile || !isPrivate || isAcceptedFollower);
   const posts = canSeePosts
     ? await db.post.findMany({
         where: { userId: userProfile.id },
@@ -278,9 +287,13 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
                   </Button>
                 </Link>
               </div>
+            ) : isBlocked ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <ProfileMoreMenu targetUserId={userProfile.id} />
+              </div>
             ) : (
               <div className="flex items-center gap-2 flex-wrap">
-                <FollowButton targetUserId={userProfile.id} initialIsFollowing={isFollowing} />
+                <FollowButton targetUserId={userProfile.id} initialIsFollowing={hasFollowRow} />
                 <MessageButton targetUserId={userProfile.id} />
                 <ProfileMoreMenu targetUserId={userProfile.id} />
               </div>
@@ -293,20 +306,35 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
               <span className="font-bold text-lg text-white">{userProfile._count.posts + userProfile._count.reels}</span>
               <span className="text-white/50 text-xs">posts</span>
             </div>
-            
-            <FollowListModal username={userProfile.username!} type="followers">
-              <div className="flex flex-col items-center glass-panel px-4 py-2 rounded-2xl border border-white/5 shadow-sm">
-                <span className="font-bold text-lg text-white">{userProfile._count.followers}</span>
-                <span className="text-white/50 text-xs">followers</span>
-              </div>
-            </FollowListModal>
 
-            <FollowListModal username={userProfile.username!} type="following">
-              <div className="flex flex-col items-center glass-panel px-4 py-2 rounded-2xl border border-white/5 shadow-sm">
-                <span className="font-bold text-lg text-white">{userProfile._count.following}</span>
-                <span className="text-white/50 text-xs">following</span>
-              </div>
-            </FollowListModal>
+            {canSeePosts ? (
+              <>
+                <FollowListModal username={userProfile.username!} type="followers">
+                  <div className="flex flex-col items-center glass-panel px-4 py-2 rounded-2xl border border-white/5 shadow-sm">
+                    <span className="font-bold text-lg text-white">{userProfile._count.followers}</span>
+                    <span className="text-white/50 text-xs">followers</span>
+                  </div>
+                </FollowListModal>
+
+                <FollowListModal username={userProfile.username!} type="following">
+                  <div className="flex flex-col items-center glass-panel px-4 py-2 rounded-2xl border border-white/5 shadow-sm">
+                    <span className="font-bold text-lg text-white">{userProfile._count.following}</span>
+                    <span className="text-white/50 text-xs">following</span>
+                  </div>
+                </FollowListModal>
+              </>
+            ) : (
+              <>
+                <div className="flex flex-col items-center glass-panel px-4 py-2 rounded-2xl border border-white/5 shadow-sm">
+                  <span className="font-bold text-lg text-white">{userProfile._count.followers}</span>
+                  <span className="text-white/50 text-xs">followers</span>
+                </div>
+                <div className="flex flex-col items-center glass-panel px-4 py-2 rounded-2xl border border-white/5 shadow-sm">
+                  <span className="font-bold text-lg text-white">{userProfile._count.following}</span>
+                  <span className="text-white/50 text-xs">following</span>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Bio / name / links */}
@@ -346,8 +374,18 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
 
       <Separator className="my-8 bg-white/10" />
 
-      {/* ── PRIVATE ACCOUNT GATE ── */}
-      {isPrivate && !isOwnProfile && !isFollowing ? (
+      {/* ── BLOCKED / PRIVATE ACCOUNT GATE ── */}
+      {isBlocked ? (
+        <div className="py-24 text-center glass-panel rounded-3xl border border-white/10 px-8">
+          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-white/20 bg-white/5 mb-6">
+            <Lock className="h-10 w-10 text-white/50" />
+          </div>
+          <h2 className="text-2xl font-bold text-white mb-3">Profile Unavailable</h2>
+          <p className="text-white/60 max-w-xs mx-auto">
+            You cannot view this account&apos;s posts, reels, or followers.
+          </p>
+        </div>
+      ) : isPrivate && !isOwnProfile && !isAcceptedFollower ? (
         <div className="py-24 text-center glass-panel rounded-3xl border border-white/10 px-8">
           <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-white/20 bg-white/5 mb-6">
             <Lock className="h-10 w-10 text-white/50" />

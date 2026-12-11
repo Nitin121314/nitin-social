@@ -9,6 +9,9 @@ export type NotificationType =
   | "REPLY"
   | "REEL_LIKE"
   | "REEL_COMMENT"
+  | "STORY_LIKE"
+  | "STORY_REACTION"
+  | "STORY_REPLY"
   | "MESSAGE"
   | "MENTION";
 
@@ -50,12 +53,15 @@ export async function createNotification({
   // Also, for LIKE, REEL_LIKE, FOLLOW, even if read, we might not want to create duplicates if it happened recently.
   // For simplicity, let's just create it. Real dedup for toggles usually deletes the notification on 'unlike' but we'll stick to a simple creation.
   
-  // 3. Block check - do not create if recipient blocked sender
+  // 3. Bidirectional block check - do not create if either user blocked the other
   const isBlocked = await db.blockedUser.findFirst({
     where: {
-      blockerId: recipientId,
-      blockedId: senderId
-    }
+      OR: [
+        { blockerId: recipientId, blockedId: senderId },
+        { blockerId: senderId, blockedId: recipientId },
+      ],
+    },
+    select: { id: true },
   });
 
   if (isBlocked) {

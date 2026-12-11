@@ -4,12 +4,31 @@ import { db } from "@/server/db/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
+import { isBlockedBetween } from "@/server/privacy";
+
+const ALLOWED_CLIENT_MESSAGE_MEDIA_TYPES = new Set(["image", "video", "audio"]);
 
 export async function sendMessageAction(conversationId: string, content: string | null, mediaUrl?: string | null, mediaType?: string | null, replyToId?: string | null) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new Error("Unauthorized");
   
   const senderId = session.user.id;
+
+  // Reject client-supplied call_event spoofing or unknown mediaType values
+  const normalizedMediaType = typeof mediaType === "string" && mediaType.trim() ? mediaType.trim() : null;
+  if (normalizedMediaType === "call_event" || (normalizedMediaType && !ALLOWED_CLIENT_MESSAGE_MEDIA_TYPES.has(normalizedMediaType))) {
+    throw new Error("Unsupported media type");
+  }
+
+  const trimmedContent = typeof content === "string" && content.trim().length > 0 ? content.trim() : null;
+  const normalizedMediaUrl = typeof mediaUrl === "string" && mediaUrl.trim().length > 0 ? mediaUrl.trim() : null;
+
+  if (!trimmedContent && !normalizedMediaUrl) {
+    throw new Error("Message cannot be empty");
+  }
+  if (trimmedContent && trimmedContent.length > 4000) {
+    throw new Error("Message is too long");
+  }
 
   // Verify membership
   const member = await db.conversationMember.findUnique({
@@ -18,15 +37,46 @@ export async function sendMessageAction(conversationId: string, content: string 
 
   if (!member) throw new Error("Not a member of this conversation");
 
+  // Enforce bidirectional block checks against other conversation participants
+  const otherMembers = await db.conversationMember.findMany({
+    where: {
+      conversationId,
+      userId: { not: senderId },
+    },
+    select: { userId: true },
+  });
+
+  for (const other of otherMembers) {
+    if (await isBlockedBetween(senderId, other.userId)) {
+      throw new Error("You cannot message this user");
+    }
+  }
+
+  // Verify replyToId exists and belongs to the exact same conversation
+  let verifiedReplyToId: string | null = null;
+  if (replyToId) {
+    if (typeof replyToId !== "string") {
+      throw new Error("Invalid reply target");
+    }
+    const replyTarget = await db.message.findUnique({
+      where: { id: replyToId },
+      select: { id: true, conversationId: true },
+    });
+    if (!replyTarget || replyTarget.conversationId !== conversationId) {
+      throw new Error("Invalid reply target");
+    }
+    verifiedReplyToId = replyTarget.id;
+  }
+
   // Create message
   const message = await db.message.create({
     data: {
       conversationId,
       senderId,
-      content,
-      mediaUrl,
-      mediaType,
-      replyToId,
+      content: trimmedContent,
+      mediaUrl: normalizedMediaUrl,
+      mediaType: normalizedMediaType,
+      replyToId: verifiedReplyToId,
     },
     include: {
       sender: {

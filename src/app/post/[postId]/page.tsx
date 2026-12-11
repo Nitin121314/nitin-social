@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { PostDetailViewer } from "@/components/post/PostDetailViewer";
+import { canAccessAuthorContent } from "@/server/privacy";
 
 export default async function PostDetailPage({ params }: { params: Promise<{ postId: string }> }) {
   const session = await getServerSession(authOptions);
@@ -34,27 +35,28 @@ export default async function PostDetailPage({ params }: { params: Promise<{ pos
     notFound();
   }
 
-  // Privacy Check
-  if (post.user.profile?.isPrivate && session.user.id !== post.userId) {
-    const follow = await db.follow.findUnique({
-      where: {
-        followerId_followingId: {
-          followerId: session.user.id,
-          followingId: post.userId
-        }
-      }
-    });
-    
-    if (!follow) {
-      return (
-        <div className="mx-auto max-w-xl py-16 px-4">
-          <div className="text-center p-8 glass-panel rounded-3xl border border-white/10 shadow-3d">
-            <h3 className="text-xl font-bold text-white mb-2">This account is private</h3>
-            <p className="text-white/60">Follow {post.user.username} to see their photos and videos.</p>
-          </div>
+  // Privacy & Block Check (requires ACCEPTED follow if private, and no bidirectional block)
+  const access = await canAccessAuthorContent(
+    session.user.id,
+    post.userId,
+    Boolean(post.user.profile?.isPrivate)
+  );
+
+  if (!access.allowed) {
+    return (
+      <div className="mx-auto max-w-xl py-16 px-4">
+        <div className="text-center p-8 glass-panel rounded-3xl border border-white/10 shadow-3d">
+          <h3 className="text-xl font-bold text-white mb-2">
+            {access.reason === "blocked" ? "Post unavailable" : "This account is private"}
+          </h3>
+          <p className="text-white/60">
+            {access.reason === "blocked"
+              ? "You do not have permission to view this post."
+              : `Follow ${post.user.username} to see their photos and videos.`}
+          </p>
         </div>
-      );
-    }
+      </div>
+    );
   }
 
   // Format post

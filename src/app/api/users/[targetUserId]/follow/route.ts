@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { isBlockedBetween } from "@/server/privacy";
 
 export async function POST(
   _req: Request,
@@ -27,6 +28,10 @@ export async function POST(
     });
     if (!targetUser) {
       return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
+    }
+
+    if (await isBlockedBetween(session.user.id, targetUserId)) {
+      return NextResponse.json({ success: false, error: "Cannot follow this user" }, { status: 403 });
     }
 
     // Prevent duplicate follow (idempotent — if already following, return success)

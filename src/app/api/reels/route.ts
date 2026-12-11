@@ -2,40 +2,68 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { getBlockedUserIds } from "@/server/privacy";
 import { z } from "zod";
 
-export async function GET(req: Request) {
+export async function GET() {
   try {
     const session = await getServerSession(authOptions);
     if (!session?.user?.id) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
+    const userId = session.user.id;
+    const [blockedUserIds, mutedRecords, followingRecords] = await Promise.all([
+      getBlockedUserIds(userId),
+      db.mutedUser.findMany({
+        where: { muterId: userId },
+        select: { mutedId: true },
+      }),
+      db.follow.findMany({
+        where: { followerId: userId, status: "ACCEPTED" },
+        select: { followingId: true },
+      }),
+    ]);
+
+    const mutedUserIds = mutedRecords.map((r) => r.mutedId);
+    const followingIds = followingRecords.map((r) => r.followingId);
+    const excludedUserIds = [...new Set([...blockedUserIds, ...mutedUserIds])];
+
     const reels = await db.reel.findMany({
       orderBy: {
-        createdAt: 'desc'
+        createdAt: "desc",
+      },
+      where: {
+        ...(excludedUserIds.length > 0 ? { userId: { notIn: excludedUserIds } } : {}),
+        user: {
+          OR: [
+            { profile: { is: null } },
+            { profile: { is: { isPrivate: false } } },
+            { id: { in: [...followingIds, userId] } },
+          ],
+        },
       },
       include: {
         user: {
           select: {
             username: true,
             image: true,
-          }
+          },
         },
         _count: {
           select: {
             likes: true,
             comments: true,
-          }
+          },
         },
         likes: {
-          where: { userId: session.user.id }
+          where: { userId },
         },
         saves: {
-          where: { userId: session.user.id }
-        }
+          where: { userId },
+        },
       },
-      take: 10
+      take: 10,
     });
 
     const formattedReels = reels.map(reel => ({

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { canAccessAuthorContent } from "@/server/privacy";
+import { createNotification } from "@/server/notifications";
 
 export async function POST(
   _req: Request,
@@ -15,10 +17,26 @@ export async function POST(
 
     const { postId } = await params;
 
-    // Verify post exists
-    const post = await db.post.findUnique({ where: { id: postId }, select: { id: true, userId: true } });
+    // Verify post exists & check privacy/block
+    const post = await db.post.findUnique({
+      where: { id: postId },
+      select: {
+        id: true,
+        userId: true,
+        user: { select: { profile: { select: { isPrivate: true } } } },
+      },
+    });
     if (!post) {
       return NextResponse.json({ success: false, error: "Post not found" }, { status: 404 });
+    }
+
+    const access = await canAccessAuthorContent(
+      session.user.id,
+      post.userId,
+      Boolean(post.user.profile?.isPrivate)
+    );
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
     }
 
     // Idempotent like (prevent duplicate errors)
@@ -44,13 +62,11 @@ export async function POST(
 
     // Notify post owner
     if (post.userId !== session.user.id) {
-      await db.notification.create({
-        data: {
-          recipientId: post.userId,
-          senderId: session.user.id,
-          type: "LIKE",
-          entityId: postId,
-        }
+      await createNotification({
+        recipientId: post.userId,
+        senderId: session.user.id,
+        type: "LIKE",
+        entityId: postId,
       });
     }
 

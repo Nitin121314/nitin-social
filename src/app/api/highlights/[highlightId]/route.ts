@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
+import { canAccessAuthorContent } from "@/server/privacy";
 
 // ── GET /api/highlights/[highlightId] ─────────────────────────────────────
 // Fetches a single highlight with all its content items.
@@ -46,20 +47,13 @@ export async function GET(
       return NextResponse.json({ success: false, error: "Not found" }, { status: 404 });
     }
 
-    const isOwner = highlight.userId === session.user.id;
-
-    // Private profile gate — only owner or accepted followers may view
-    if (!isOwner && highlight.user.profile?.isPrivate) {
-      const follow = await db.follow.findFirst({
-        where: {
-          followerId:  session.user.id,
-          followingId: highlight.userId,
-          status:      "ACCEPTED",
-        },
-      });
-      if (!follow) {
-        return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
-      }
+    const access = await canAccessAuthorContent(
+      session.user.id,
+      highlight.userId,
+      Boolean(highlight.user.profile?.isPrivate)
+    );
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
     }
 
     return NextResponse.json({ success: true, data: highlight });
