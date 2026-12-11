@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useState } from "react";
 
 export type MediaType = "IMAGE" | "VIDEO";
 export type PostType = "PHOTO" | "VIDEO" | "REEL" | "TEXT" | null;
@@ -100,7 +100,7 @@ export const ComposerProvider = ({ children }: { children: React.ReactNode }) =>
   
   const [settings, setSettings] = useState({ disableComments: false, hideLikeCount: false });
 
-  const resetComposer = () => {
+  const resetComposer = useCallback(() => {
     setStep("SELECT_TYPE");
     setPostType(null);
     setMediaItems([]);
@@ -111,7 +111,7 @@ export const ComposerProvider = ({ children }: { children: React.ReactNode }) =>
     setPoll(null);
     setCollaborators([]);
     setSettings({ disableComments: false, hideLikeCount: false });
-  };
+  }, []);
 
   return (
     <ComposerContext.Provider

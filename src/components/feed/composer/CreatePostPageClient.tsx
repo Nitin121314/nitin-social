@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ComposerProvider, useComposer } from "./ComposerContext";
 import { CreatePostFlow } from "./CreatePostFlow";
@@ -21,11 +21,17 @@ function CreatePostPageContent() {
   const [showDiscardDialog, setShowDiscardDialog] = useState(false);
 
   const hasUnsavedChanges = mediaItems.length > 0 || caption.trim().length > 0;
+  const isNavigatingOutRef = useRef(false);
+
+  const navigateOut = useCallback(() => {
+    isNavigatingOutRef.current = true;
+    router.push("/feed");
+  }, [router]);
 
   // Protect against accidental browser tab close / refresh
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (hasUnsavedChanges) {
+      if (hasUnsavedChanges && !isNavigatingOutRef.current) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -34,40 +40,22 @@ function CreatePostPageContent() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [hasUnsavedChanges]);
 
-  // Protect against accidental browser back button when unsaved changes exist
-  useEffect(() => {
-    // Push dummy state to capture popstate
-    window.history.pushState({ page: "create" }, "", window.location.href);
-
-    const handlePopState = () => {
-      if (hasUnsavedChanges) {
-        window.history.pushState({ page: "create" }, "", window.location.href);
-        setShowDiscardDialog(true);
-      } else {
-        resetComposer();
-        router.push("/feed");
-      }
-    };
-
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, [hasUnsavedChanges, resetComposer, router]);
-
   // Handle visible Back button / Cancel attempt
   const handleBackAttempt = useCallback(() => {
     if (hasUnsavedChanges) {
       setShowDiscardDialog(true);
     } else {
       resetComposer();
-      router.push("/feed");
+      navigateOut();
     }
-  }, [hasUnsavedChanges, resetComposer, router]);
+  }, [hasUnsavedChanges, resetComposer, navigateOut]);
 
-  const confirmDiscard = () => {
+  const confirmDiscard = useCallback(() => {
+    isNavigatingOutRef.current = true;
     setShowDiscardDialog(false);
     resetComposer();
-    router.push("/feed");
-  };
+    navigateOut();
+  }, [resetComposer, navigateOut]);
 
   const getStepTitle = () => {
     switch (step) {
@@ -127,6 +115,7 @@ function CreatePostPageContent() {
           isPage
           onRequestClose={handleBackAttempt}
           onComplete={() => {
+            isNavigatingOutRef.current = true;
             router.push("/feed");
             router.refresh();
           }}
