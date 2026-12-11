@@ -1,50 +1,74 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useRouter } from "next/navigation";
 import { sendMessageAction } from "@/app/actions/messages";
 import { toast } from "sonner";
-import { MessageCircle, Search, BadgeCheck } from "lucide-react";
+import { MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { formatDistanceToNowStrict } from "date-fns";
 
 import ChatHeader from "./ChatHeader";
 import MessageComposer from "./MessageComposer";
 import MessageBubble from "./MessageBubble";
 import ConversationInfoPanel from "./ConversationInfoPanel";
 import MediaViewer from "./MediaViewer";
-import CallUI from "./CallUI";
+import CallUI, { CallRecord, CallUser } from "./CallUI";
 import ConversationsSidebar from "./ConversationsSidebar";
 
+interface ChatMember {
+  userId: string;
+  lastReadAt?: string | Date | null;
+  user?: CallUser | null;
+}
+
+interface ChatMessage {
+  id: string;
+  senderId: string;
+  content?: string | null;
+  mediaUrl?: string | null;
+  mediaType?: string | null;
+  createdAt: string | Date;
+  [key: string]: unknown;
+}
+
+interface InitialConversation {
+  id: string;
+  members: ChatMember[];
+  messages?: ChatMessage[];
+}
+
+interface ConversationSummary {
+  id: string;
+  otherUser?: CallUser | null;
+  [key: string]: unknown;
+}
+
 interface ChatUIProps {
-  initialConversation: any;
+  initialConversation: InitialConversation;
   currentUserId: string;
-  initialConversations?: any[];
+  initialConversations?: ConversationSummary[];
 }
 
 export default function ChatUI({ initialConversation, currentUserId, initialConversations = [] }: ChatUIProps) {
-  const router = useRouter();
-  const [messages, setMessages] = useState<any[]>(initialConversation.messages || []);
-  const [convSearchQuery, setConvSearchQuery] = useState("");
-  
+  const [messages, setMessages] = useState<ChatMessage[]>(initialConversation.messages || []);
+
   const bottomRef = useRef<HTMLDivElement>(null);
-  
-  const otherMember = initialConversation.members.find((m: any) => m.userId !== currentUserId)?.user;
-  const otherMemberLastReadAt = initialConversation.members.find((m: any) => m.userId !== currentUserId)?.lastReadAt;
+
+  const otherMemberEntry = initialConversation.members.find((m) => m.userId !== currentUserId);
+  const otherMember = otherMemberEntry?.user ?? null;
+  const otherMemberId = otherMember?.id;
+  const otherMemberLastReadAt = otherMemberEntry?.lastReadAt ?? undefined;
 
   const [showInfo, setShowInfo] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [replyingTo, setReplyingTo] = useState<any | null>(null);
-  const [viewingMedia, setViewingMedia] = useState<{url: string, type: "image" | "video"} | null>(null);
-  
-  // Call State
-  const [activeCall, setActiveCall] = useState<any | null>(null);
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [viewingMedia, setViewingMedia] = useState<{ url: string; type: "image" | "video" } | null>(null);
 
-  const displayedMessages = searchQuery 
-    ? messages.filter(m => m.content?.toLowerCase().includes(searchQuery.toLowerCase()))
+  // Call State
+  const [activeCall, setActiveCall] = useState<CallRecord | null>(null);
+
+  const displayedMessages = searchQuery
+    ? messages.filter((m) => m.content?.toLowerCase().includes(searchQuery.toLowerCase()))
     : messages;
 
   // Realtime polling
@@ -54,12 +78,13 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
       const afterParam = lastMsg ? `?after=${new Date(lastMsg.createdAt).toISOString()}` : "";
       const res = await fetch(`/api/messages/${initialConversation.id}${afterParam}`);
       if (!res.ok) return;
-      const data = await res.json();
-      
+      const data = (await res.json()) as { messages?: ChatMessage[] };
+
       if (data?.messages && data.messages.length > 0) {
-        setMessages(prev => {
-          const existingIds = new Set(prev.map(m => m.id));
-          const newMsgs = data.messages.filter((m: any) => !existingIds.has(m.id));
+        const incomingMessages = data.messages;
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((m) => m.id));
+          const newMsgs = incomingMessages.filter((m) => !existingIds.has(m.id));
           if (newMsgs.length > 0) {
             return [...prev, ...newMsgs];
           }
@@ -73,35 +98,54 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
 
   // Check for incoming calls
   const fetchIncomingCall = useCallback(async () => {
-    if (activeCall) return; // Don't check if already in a call
+    if (activeCall || !otherMemberId) return; // Don't check if already in a call or missing recipient
     try {
       const res = await fetch(`/api/calls`);
       if (res.ok) {
-        const data = await res.json();
-        if (data.call && data.call.status === "RINGING" && data.call.callerId === otherMember.id) {
+        const data = (await res.json()) as { call?: CallRecord | null };
+        if (
+          data.call &&
+          data.call.status === "RINGING" &&
+          data.call.callerId === otherMemberId &&
+          data.call.receiverId === currentUserId
+        ) {
           setActiveCall(data.call);
         }
       }
-    } catch (e) {}
-  }, [activeCall, otherMember?.id]);
+    } catch {
+      // Ignore transient polling errors
+    }
+  }, [activeCall, otherMemberId, currentUserId]);
 
   useEffect(() => {
     const messageInterval = setInterval(fetchNewMessages, 3000);
+    return () => clearInterval(messageInterval);
+  }, [fetchNewMessages]);
+
+  useEffect(() => {
     const callInterval = setInterval(fetchIncomingCall, 3000);
-    return () => {
-      clearInterval(messageInterval);
-      clearInterval(callInterval);
-    };
-  }, [fetchNewMessages, fetchIncomingCall]);
+    return () => clearInterval(callInterval);
+  }, [fetchIncomingCall]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const handleSend = async (content: string | null, mediaUrl?: string | null, mediaType?: string | null, replyToId?: string | null) => {
-    const newMsg = await sendMessageAction(initialConversation.id, content, mediaUrl, mediaType, replyToId);
-    setMessages(prev => {
-      if (!prev.find(m => m.id === newMsg.id)) {
+  const handleSend = async (
+    content: string | null,
+    mediaUrl?: string | null,
+    mediaType?: string | null,
+    replyToId?: string | null
+  ) => {
+    const newMsg = (await sendMessageAction(
+      initialConversation.id,
+      content,
+      mediaUrl,
+      mediaType,
+      replyToId
+    )) as ChatMessage;
+    setMessages((prev) => {
+      if (!prev.find((m) => m.id === newMsg.id)) {
         return [...prev, newMsg];
       }
       return prev;
@@ -110,35 +154,44 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
   };
 
   const startCall = async (type: "AUDIO" | "VIDEO") => {
+    if (!otherMemberId) {
+      toast.error("Recipient unavailable");
+      return;
+    }
     try {
       const res = await fetch(`/api/calls`, {
         method: "POST",
-        body: JSON.stringify({ receiverId: otherMember.id, type })
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ receiverId: otherMemberId, type }),
       });
       if (!res.ok) throw new Error("Failed to initiate call");
-      const data = await res.json();
+      const data = (await res.json()) as { call: CallRecord };
       setActiveCall(data.call);
-    } catch (e) {
+    } catch {
       toast.error("Could not start call");
     }
   };
 
+  const handleEndCall = useCallback(() => {
+    setActiveCall(null);
+  }, []);
+
   return (
     <div className="flex w-full h-[calc(100dvh-4rem)] md:h-[100dvh] relative bg-black overflow-hidden">
-      
+
       {/* Conversations Panel (Left Sidebar) */}
       <div className="hidden md:block h-full">
-        <ConversationsSidebar 
-          initialConversations={initialConversations} 
-          currentUserId={currentUserId} 
-          activeConversationId={initialConversation.id} 
+        <ConversationsSidebar
+          initialConversations={initialConversations}
+          currentUserId={currentUserId}
+          activeConversationId={initialConversation.id}
         />
       </div>
 
       {/* Main Chat Area */}
       <div className={`flex flex-col flex-1 h-full max-w-none transition-all duration-300 ${showInfo ? 'mr-0 lg:mr-[350px]' : ''}`}>
-        <ChatHeader 
-          otherMember={otherMember} 
+        <ChatHeader
+          otherMember={otherMember}
           otherMemberLastReadAt={otherMemberLastReadAt}
           onAudioCall={() => startCall("AUDIO")}
           onVideoCall={() => startCall("VIDEO")}
@@ -147,12 +200,12 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
 
         {showSearch && (
           <div className="p-3 border-b border-white/10 glass-panel shrink-0 flex items-center gap-2">
-            <input 
-              type="text" 
-              placeholder="Search in conversation..." 
+            <input
+              type="text"
+              placeholder="Search in conversation..."
               className="flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-sm text-white focus:outline-none placeholder:text-white/40"
               value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
+              onChange={(e) => setSearchQuery(e.target.value)}
               autoFocus
             />
             <Button variant="ghost" size="sm" onClick={() => { setShowSearch(false); setSearchQuery(""); }} className="text-white hover:bg-white/10">
@@ -174,12 +227,12 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
               const showReadStatus = isMe && index === displayedMessages.length - 1;
 
               return (
-                <MessageBubble 
-                  key={msg.id} 
-                  message={msg} 
-                  isMe={isMe} 
-                  isRead={isRead} 
-                  showReadStatus={showReadStatus} 
+                <MessageBubble
+                  key={msg.id}
+                  message={msg}
+                  isMe={isMe}
+                  isRead={isRead}
+                  showReadStatus={showReadStatus}
                   onReply={setReplyingTo}
                   onMediaClick={(url, type) => setViewingMedia({ url, type })}
                 />
@@ -189,16 +242,16 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
           <div ref={bottomRef} />
         </div>
 
-        <MessageComposer 
-          onSend={handleSend} 
-          replyingTo={replyingTo} 
-          onCancelReply={() => setReplyingTo(null)} 
+        <MessageComposer
+          onSend={handleSend}
+          replyingTo={replyingTo}
+          onCancelReply={() => setReplyingTo(null)}
         />
       </div>
 
       {/* Info Panel (Slide-in) */}
       {showInfo && (
-        <ConversationInfoPanel 
+        <ConversationInfoPanel
           otherMember={otherMember}
           messages={messages}
           onClose={() => setShowInfo(false)}
@@ -208,20 +261,21 @@ export default function ChatUI({ initialConversation, currentUserId, initialConv
 
       {/* Media Viewer Lightbox */}
       {viewingMedia && (
-        <MediaViewer 
-          url={viewingMedia.url} 
-          type={viewingMedia.type} 
-          onClose={() => setViewingMedia(null)} 
+        <MediaViewer
+          url={viewingMedia.url}
+          type={viewingMedia.type}
+          onClose={() => setViewingMedia(null)}
         />
       )}
 
       {/* Active Call UI */}
       {activeCall && (
-        <CallUI 
+        <CallUI
+          key={activeCall.id}
           currentUserId={currentUserId}
           recipient={otherMember}
           call={activeCall}
-          onEndCall={() => setActiveCall(null)}
+          onEndCall={handleEndCall}
         />
       )}
     </div>
