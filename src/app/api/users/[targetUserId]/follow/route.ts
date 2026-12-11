@@ -44,7 +44,11 @@ export async function POST(
       },
     });
     if (existing) {
-      return NextResponse.json({ success: true, alreadyFollowing: true });
+      return NextResponse.json({
+        success: true,
+        alreadyFollowing: true,
+        status: existing.status,
+      });
     }
 
     const status = targetUser.profile?.isPrivate ? "PENDING" : "ACCEPTED";
@@ -65,7 +69,7 @@ export async function POST(
       }).catch(console.error);
     });
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, status });
   } catch (err) {
     console.error("[POST /api/users/follow]", err);
     return NextResponse.json({ success: false, error: "Internal Server Error" }, { status: 500 });
@@ -111,6 +115,16 @@ export async function DELETE(
         },
       },
     });
+
+    if (existing.status === "PENDING") {
+      await db.notification.deleteMany({
+        where: {
+          recipientId: targetUserId,
+          senderId: session.user.id,
+          type: "FOLLOW_REQUEST",
+        },
+      });
+    }
 
     return NextResponse.json({ success: true });
   } catch (err) {

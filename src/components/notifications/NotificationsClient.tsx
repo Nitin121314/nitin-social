@@ -2,23 +2,81 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { formatDistanceToNowStrict, isToday, isYesterday, isThisWeek } from "date-fns";
 import { Bell, Heart, MessageCircle, UserPlus, AtSign, CheckCircle2, AlertCircle, Shield } from "lucide-react";
-import FollowButton from "@/app/[username]/FollowButton";
+import FollowButton, { type FollowButtonStatus } from "@/app/[username]/FollowButton";
 import Image from "next/image";
+import { toast } from "sonner";
 
 type NotificationType = any;
+
+export interface PendingFollowRequestItem {
+  id: string;
+  followerId: string;
+  createdAt: Date | string;
+  follower: {
+    id: string;
+    username: string | null;
+    name: string | null;
+    image: string | null;
+  };
+}
 
 interface NotificationsClientProps {
   notifications: NotificationType[];
   followingMap: Record<string, boolean>;
+  followStatusMap?: Record<string, FollowButtonStatus>;
+  pendingRequests?: PendingFollowRequestItem[];
   mediaMap: Record<string, string>;
   currentUserId: string;
 }
 
-export function NotificationsClient({ notifications, followingMap, mediaMap, currentUserId }: NotificationsClientProps) {
+export function NotificationsClient({
+  notifications,
+  followingMap,
+  followStatusMap = {},
+  pendingRequests = [],
+  mediaMap,
+  currentUserId,
+}: NotificationsClientProps) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<"ALL" | "FOLLOWING" | "COMMENTS" | "FOLLOWS">("ALL");
+  const [requests, setRequests] = useState<PendingFollowRequestItem[]>(pendingRequests);
+  const [processingIds, setProcessingIds] = useState<Record<string, boolean>>({});
+
+  const handleRequestAction = async (requestId: string, action: "ACCEPT" | "DECLINE") => {
+    if (processingIds[requestId]) return;
+    setProcessingIds((prev) => ({ ...prev, [requestId]: true }));
+    try {
+      const res = await fetch(`/api/follow-requests/${requestId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+
+      const data = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 409) {
+          setRequests((prev) => prev.filter((r) => r.id !== requestId));
+          router.refresh();
+        }
+        toast.error(data?.error || "Could not process follow request");
+        return;
+      }
+
+      setRequests((prev) => prev.filter((r) => r.id !== requestId));
+      toast.success(action === "ACCEPT" ? "Follow request accepted" : "Follow request declined");
+      router.refresh();
+    } catch {
+      toast.error("Failed to process follow request");
+    } finally {
+      setProcessingIds((prev) => ({ ...prev, [requestId]: false }));
+    }
+  };
 
   const getIcon = (type: string) => {
     switch (type) {
@@ -30,6 +88,7 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
       case "REEL_COMMENT":
         return <MessageCircle className="w-3.5 h-3.5 text-white fill-current" />;
       case "FOLLOW":
+      case "FOLLOW_REQUEST":
       case "FOLLOW_ACCEPTED":
         return <UserPlus className="w-3.5 h-3.5 text-white" />;
       case "MENTION":
@@ -55,6 +114,7 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
       case "REEL_COMMENT":
         return "bg-green-500";
       case "FOLLOW":
+      case "FOLLOW_REQUEST":
       case "FOLLOW_ACCEPTED":
       case "VERIFICATION_APPROVED":
         return "bg-blue-500";
@@ -76,6 +136,8 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
       case "COMMENT": return "commented on your post.";
       case "REEL_COMMENT": return "commented on your reel.";
       case "FOLLOW": return "started following you.";
+      case "FOLLOW_REQUEST": return "requested to follow you.";
+      case "FOLLOW_ACCEPTED": return "accepted your follow request.";
       case "MENTION": return "mentioned you.";
       case "VERIFICATION_APPROVED": return "Congratulations! Your Blue Tick verification was approved.";
       case "VERIFICATION_REJECTED": return "Your Blue Tick verification application was not approved. Tap to view details.";
@@ -89,7 +151,7 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
       return "/settings/verification";
     }
     if (!notif.sender) return "#";
-    if (["FOLLOW", "FOLLOW_ACCEPTED"].includes(notif.type)) {
+    if (["FOLLOW", "FOLLOW_REQUEST", "FOLLOW_ACCEPTED"].includes(notif.type)) {
       return `/${notif.sender.username}`;
     }
     if (notif.type.startsWith("REEL") && notif.entityId) {
@@ -103,6 +165,9 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
 
   const filteredNotifications = useMemo(() => {
     return notifications.filter(notif => {
+      // Active pending requests are rendered authoritatively from pendingRequests above;
+      // hide raw FOLLOW_REQUEST notification entries so cancelled/stale ones never appear active.
+      if (notif.type === "FOLLOW_REQUEST") return false;
       if (activeTab === "ALL") return true;
       if (activeTab === "FOLLOWS") return ["FOLLOW", "FOLLOW_ACCEPTED"].includes(notif.type);
       if (activeTab === "COMMENTS") return ["COMMENT", "REPLY", "REEL_COMMENT", "MENTION"].includes(notif.type);
@@ -112,6 +177,8 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
       return true;
     });
   }, [notifications, activeTab, followingMap]);
+
+  const showPendingRequests = (activeTab === "ALL" || activeTab === "FOLLOWS") && requests.length > 0;
 
   const grouped = useMemo(() => {
     const groups: { title: string; items: typeof notifications }[] = [
@@ -169,7 +236,80 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
 
       {renderTabs()}
 
-      {filteredNotifications.length === 0 ? (
+      {showPendingRequests && (
+        <div className="mb-8">
+          <div className="flex items-center justify-between mb-3 px-1">
+            <h3 className="text-[15px] text-white/90 font-bold">
+              Follow Requests
+            </h3>
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
+              {requests.length}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {requests.map((req) => {
+              const isBusy = !!processingIds[req.id];
+              const username = req.follower.username || "User";
+              return (
+                <div
+                  key={req.id}
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/5 border border-white/10"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Link href={`/${username}`} className="relative shrink-0">
+                      <Avatar className="h-11 w-11 border border-white/10">
+                        <AvatarImage src={req.follower.image ?? ""} alt={username} className="object-cover" />
+                        <AvatarFallback className="bg-blue-600 text-white font-bold text-sm">
+                          {username[0]?.toUpperCase() ?? "U"}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="absolute -bottom-1 -right-1 rounded-full p-[3px] border-2 border-black bg-blue-500">
+                        <UserPlus className="w-3.5 h-3.5 text-white" />
+                      </div>
+                    </Link>
+
+                    <Link href={`/${username}`} className="min-w-0 flex-1">
+                      <div className="text-[14px] text-white/90 leading-snug">
+                        <span className="font-bold text-white hover:underline mr-1">
+                          {username}
+                        </span>
+                        <span className="text-white/80">
+                          requested to follow you.
+                        </span>
+                        <span className="text-white/40 ml-1 whitespace-nowrap">
+                          {formatDistanceToNowStrict(new Date(req.createdAt), { addSuffix: false }).replace(' days', 'd').replace(' hours', 'h').replace(' minutes', 'm').replace(' seconds', 's')}
+                        </span>
+                      </div>
+                    </Link>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      size="sm"
+                      className="h-8 px-3 font-semibold"
+                      disabled={isBusy}
+                      onClick={() => handleRequestAction(req.id, "ACCEPT")}
+                    >
+                      Confirm
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="h-8 px-3 font-semibold"
+                      disabled={isBusy}
+                      onClick={() => handleRequestAction(req.id, "DECLINE")}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {filteredNotifications.length === 0 && !showPendingRequests ? (
         <div className="py-24 text-center flex flex-col items-center">
           <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/10 bg-white/5 mb-6 shadow-xl">
             <Bell className="h-10 w-10 text-white/30" />
@@ -227,7 +367,10 @@ export function NotificationsClient({ notifications, followingMap, mediaMap, cur
                       <div className="shrink-0 flex items-center ml-2">
                         {isFollowNotif && sender && sender.id !== currentUserId ? (
                           <div className="w-[100px]">
-                            <FollowButton targetUserId={sender.id} initialIsFollowing={!!followingMap[sender.id]} />
+                            <FollowButton
+                              targetUserId={sender.id}
+                              initialStatus={followStatusMap[sender.id] ?? (followingMap[sender.id] ? "ACCEPTED" : "NONE")}
+                            />
                           </div>
                         ) : hasThumbnail ? (
                           <Link href={getLink(notif)}>

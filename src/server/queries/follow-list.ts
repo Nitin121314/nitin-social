@@ -136,3 +136,37 @@ export async function getBulkFollowingStatus(currentUserId: string, targetUserId
     return {};
   }
 }
+
+export async function getBulkFollowStatuses(
+  targetUserIds: string[]
+): Promise<Record<string, "NONE" | "PENDING" | "ACCEPTED">> {
+  if (!targetUserIds.length) return {};
+
+  try {
+    const session = await getServerSession(authOptions);
+    if (!session?.user?.id) {
+      return {};
+    }
+
+    const follows = await db.follow.findMany({
+      where: {
+        followerId: session.user.id,
+        followingId: { in: targetUserIds },
+        status: { in: ["PENDING", "ACCEPTED"] },
+      },
+      select: { followingId: true, status: true },
+    });
+
+    const statusMap: Record<string, "NONE" | "PENDING" | "ACCEPTED"> = {};
+    follows.forEach((f) => {
+      if (f.status === "ACCEPTED" || f.status === "PENDING") {
+        statusMap[f.followingId] = f.status;
+      }
+    });
+
+    return statusMap;
+  } catch (error) {
+    console.error("Failed to get bulk follow statuses:", error);
+    return {};
+  }
+}

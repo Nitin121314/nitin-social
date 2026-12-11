@@ -3,6 +3,7 @@ import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
 import { redirect } from "next/navigation";
 import { NotificationsClient } from "@/components/notifications/NotificationsClient";
+import { getBlockedUserIds } from "@/server/privacy";
 
 export const metadata = {
   title: "Notifications",
@@ -14,10 +15,15 @@ export default async function NotificationsPage() {
     redirect("/login");
   }
 
-  // Fetch notifications
+  const blockedIds = await getBlockedUserIds(session.user.id);
+
+  // Fetch notifications (excluding blocked senders while keeping system notifications)
   const notifications = await db.notification.findMany({
     where: {
-      recipientId: session.user.id
+      recipientId: session.user.id,
+      ...(blockedIds.length > 0
+        ? { OR: [{ senderId: null }, { senderId: { notIn: blockedIds } }] }
+        : {}),
     },
     include: {
       sender: {
@@ -31,6 +37,29 @@ export default async function NotificationsPage() {
     },
     orderBy: { createdAt: "desc" },
     take: 50 // Pagination limits
+  });
+
+  // Fetch authoritative incoming PENDING follow requests (excluding blocked users)
+  const pendingFollowRequests = await db.follow.findMany({
+    where: {
+      followingId: session.user.id,
+      status: "PENDING",
+      ...(blockedIds.length > 0 ? { followerId: { notIn: blockedIds } } : {}),
+    },
+    select: {
+      id: true,
+      followerId: true,
+      createdAt: true,
+      follower: {
+        select: {
+          id: true,
+          username: true,
+          name: true,
+          image: true,
+        },
+      },
+    },
+    orderBy: { createdAt: "desc" },
   });
 
   // Mark all as read simply by visiting
@@ -63,16 +92,23 @@ export default async function NotificationsPage() {
 
   // Fetch follow status for all senders
   const followingMap: Record<string, boolean> = {};
+  const followStatusMap: Record<string, "NONE" | "PENDING" | "ACCEPTED"> = {};
   if (senderIds.size > 0) {
     const follows = await db.follow.findMany({
       where: {
         followerId: session.user.id,
         followingId: { in: Array.from(senderIds) },
-        status: "ACCEPTED" // Assuming accepted means following
-      }
+        status: { in: ["PENDING", "ACCEPTED"] },
+      },
+      select: { followingId: true, status: true },
     });
     follows.forEach(f => {
-      followingMap[f.followingId] = true;
+      if (f.status === "ACCEPTED") {
+        followingMap[f.followingId] = true;
+        followStatusMap[f.followingId] = "ACCEPTED";
+      } else if (f.status === "PENDING") {
+        followStatusMap[f.followingId] = "PENDING";
+      }
     });
   }
 
@@ -117,6 +153,8 @@ export default async function NotificationsPage() {
     <NotificationsClient 
       notifications={notifications}
       followingMap={followingMap}
+      followStatusMap={followStatusMap}
+      pendingRequests={pendingFollowRequests}
       mediaMap={mediaMap}
       currentUserId={session.user.id}
     />

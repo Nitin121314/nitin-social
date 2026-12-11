@@ -94,7 +94,16 @@ export function NotificationsDropdown({ showLabel }: { showLabel?: boolean } = {
             <div className="flex flex-col relative z-10">
               {notifications.map((notif, i) => (
                 <DropdownMenuItem key={notif.id} className="p-0 cursor-pointer border-b border-white/5 last:border-0 rounded-none focus:bg-white/10 group transition-all">
-                  <Link href={notif.sender ? `/${notif.sender.username}` : "#"} className="flex items-center gap-4 w-full p-4 hover:pl-5 transition-all">
+                  <Link
+                    href={
+                      notif.type === "FOLLOW_REQUEST"
+                        ? "/notifications"
+                        : notif.sender
+                          ? `/${notif.sender.username}`
+                          : "#"
+                    }
+                    className="flex items-center gap-4 w-full p-4 hover:pl-5 transition-all"
+                  >
                     <Avatar className="h-12 w-12 border border-white/10 group-hover:border-white/30 transition-colors shadow-sm">
                       <AvatarImage src={notif.sender?.image || ""} />
                       <AvatarFallback className="bg-zinc-800 text-white">{notif.sender?.username?.[0]?.toUpperCase() || "N"}</AvatarFallback>
@@ -106,6 +115,8 @@ export function NotificationsDropdown({ showLabel }: { showLabel?: boolean } = {
                         {notif.type === "LIKE" && <span className="opacity-80">liked your post.</span>}
                         {notif.type === "COMMENT" && <span className="opacity-80">commented on your post.</span>}
                         {notif.type === "FOLLOW" && <span className="opacity-80">started following you.</span>}
+                        {notif.type === "FOLLOW_REQUEST" && <span className="opacity-80">requested to follow you.</span>}
+                        {notif.type === "FOLLOW_ACCEPTED" && <span className="opacity-80">accepted your follow request.</span>}
                         {notif.type === "MENTION" && <span className="opacity-80">mentioned you.</span>}
                       </p>
                       <span className="text-xs text-white/40 mt-1 font-medium group-hover:text-white/60 transition-colors">

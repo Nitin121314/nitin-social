@@ -98,7 +98,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
       : false;
 
   let isAcceptedFollower = false;
-  let hasFollowRow = false;
+  let followStatus: "NONE" | "PENDING" | "ACCEPTED" = "NONE";
   if (session?.user?.id && !isOwnProfile && !isBlocked) {
     const followRecord = await db.follow.findUnique({
       where: {
@@ -109,8 +109,12 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
       },
       select: { status: true },
     });
-    hasFollowRow = !!followRecord;
-    isAcceptedFollower = followRecord?.status === "ACCEPTED";
+    if (followRecord?.status === "ACCEPTED") {
+      followStatus = "ACCEPTED";
+      isAcceptedFollower = true;
+    } else if (followRecord?.status === "PENDING") {
+      followStatus = "PENDING";
+    }
   }
 
   // ── 6. Fetch posts (only if not blocked and public/accepted/own) ──────
@@ -293,7 +297,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
               </div>
             ) : (
               <div className="flex items-center gap-2 flex-wrap">
-                <FollowButton targetUserId={userProfile.id} initialIsFollowing={hasFollowRow} />
+                <FollowButton targetUserId={userProfile.id} initialStatus={followStatus} />
                 <MessageButton targetUserId={userProfile.id} />
                 <ProfileMoreMenu targetUserId={userProfile.id} />
               </div>

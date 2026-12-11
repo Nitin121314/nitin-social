@@ -6,8 +6,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { Search, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { getFollowers, getFollowing, getBulkFollowingStatus } from "@/server/queries/follow-list";
-import FollowButton from "@/app/[username]/FollowButton";
+import { getFollowers, getFollowing, getBulkFollowStatuses } from "@/server/queries/follow-list";
+import FollowButton, { type FollowButtonStatus } from "@/app/[username]/FollowButton";
 import { useSession } from "next-auth/react";
 
 interface FollowListModalProps {
@@ -28,7 +28,7 @@ export function FollowListModal({ children, username, type }: FollowListModalPro
   const [loading, setLoading] = useState(false);
   const [users, setUsers] = useState<UserType[]>([]);
   const [search, setSearch] = useState("");
-  const [followingMap, setFollowingMap] = useState<Record<string, boolean>>({});
+  const [followingMap, setFollowingMap] = useState<Record<string, FollowButtonStatus>>({});
   
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
@@ -50,7 +50,7 @@ export function FollowListModal({ children, username, type }: FollowListModalPro
 
       if (currentUserId && data.length > 0) {
         const targetIds = data.map((u: UserType) => u.id);
-        const followStatus = await getBulkFollowingStatus(currentUserId, targetIds);
+        const followStatus = await getBulkFollowStatuses(targetIds);
         setFollowingMap(followStatus);
       }
     } catch (err) {
@@ -129,9 +129,9 @@ export function FollowListModal({ children, username, type }: FollowListModalPro
                   {/* Show FollowButton if it is not the current user */}
                   {currentUserId && currentUserId !== user.id && (
                     <div className="shrink-0 ml-3">
-                      <FollowButton 
-                        targetUserId={user.id} 
-                        initialIsFollowing={!!followingMap[user.id]} 
+                      <FollowButton
+                        targetUserId={user.id}
+                        initialStatus={followingMap[user.id] ?? "NONE"}
                       />
                     </div>
                   )}
