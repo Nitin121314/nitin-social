@@ -17,6 +17,8 @@ export async function GET() {
         id: true,
         name: true,
         username: true,
+        email: true,
+        emailVerified: true,
         image: true,
         createdAt: true,
         profile: {
@@ -50,7 +52,7 @@ export async function GET() {
       where: { restricterId: session.user.id }
     });
     
-    let restrictedUsers: any[] = [];
+    let restrictedUsers: Array<{ id: string; username: string | null; name: string | null; image: string | null }> = [];
     if (restrictedRecords.length > 0) {
       restrictedUsers = await db.user.findMany({
         where: { id: { in: restrictedRecords.map(r => r.restrictedId) } },
@@ -60,6 +62,8 @@ export async function GET() {
 
     const data = {
       ...user,
+      email: user.email ?? null,
+      emailVerified: Boolean(user.emailVerified),
       restricted: restrictedUsers
     };
 

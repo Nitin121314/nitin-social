@@ -33,6 +33,8 @@ interface UserData {
   id: string;
   name: string | null;
   username: string | null;
+  email: string | null;
+  emailVerified: boolean;
   image: string | null;
   createdAt: string;
   profile: {
@@ -178,6 +180,24 @@ export default function SettingsPage() {
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteLoading, setDeleteLoading] = useState(false);
 
+  // add / change email OTP dialog
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const [emailStep, setEmailStep] = useState<"form" | "otp">("form");
+  const [emailInput, setEmailInput] = useState("");
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState("");
+  const [emailOtp, setEmailOtp] = useState("");
+  const [emailCooldown, setEmailCooldown] = useState(0);
+  const [emailLoading, setEmailLoading] = useState(false);
+  const [emailError, setEmailError] = useState("");
+
+  useEffect(() => {
+    if (emailCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setEmailCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [emailCooldown]);
+
   const fetchSettings = useCallback(async () => {
     setLoadingSettings(true);
     try {
@@ -249,6 +269,105 @@ export default function SettingsPage() {
       toast.error(e instanceof Error ? e.message : "Failed to delete account.");
     } finally {
       setDeleteLoading(false);
+    }
+  };
+
+  const hasVerifiedEmail = Boolean(userData?.email && userData?.emailVerified);
+
+  const resetEmailDialogState = () => {
+    setEmailStep("form");
+    setEmailInput("");
+    setEmailCurrentPassword("");
+    setEmailOtp("");
+    setEmailCooldown(0);
+    setEmailError("");
+  };
+
+  const handleEmailDialogOpenChange = (open: boolean) => {
+    setEmailDialogOpen(open);
+    if (!open) {
+      resetEmailDialogState();
+    }
+  };
+
+  const handleOpenEmailDialog = () => {
+    resetEmailDialogState();
+    if (userData?.email && !userData.emailVerified) {
+      setEmailInput(userData.email);
+    }
+    setEmailDialogOpen(true);
+  };
+
+  const handleRequestEmailOtp = async () => {
+    const cleanedEmail = emailInput.trim().toLowerCase();
+    if (!cleanedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      setEmailError("Please enter a valid email address.");
+      return;
+    }
+    if (hasVerifiedEmail && !emailCurrentPassword) {
+      setEmailError("Please enter your current password.");
+      return;
+    }
+
+    setEmailLoading(true);
+    setEmailError("");
+    try {
+      const res = await fetch("/api/settings/email/request-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanedEmail,
+          ...(hasVerifiedEmail ? { currentPassword: emailCurrentPassword } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        if (typeof json.retryAfter === "number" && json.retryAfter > 0) {
+          setEmailCooldown(json.retryAfter);
+        }
+        setEmailError(json.error || "Failed to send verification code.");
+        return;
+      }
+
+      setEmailInput(cleanedEmail);
+      setEmailOtp("");
+      setEmailCooldown(typeof json.resendCooldownSeconds === "number" ? json.resendCooldownSeconds : 60);
+      setEmailStep("otp");
+      toast.success("Verification code sent to your email.");
+    } catch {
+      setEmailError("Network error while sending verification code.");
+    } finally {
+      setEmailLoading(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async () => {
+    if (!/^\d{6}$/.test(emailOtp.trim())) {
+      setEmailError("Please enter the 6-digit verification code.");
+      return;
+    }
+
+    setEmailLoading(true);
+    setEmailError("");
+    try {
+      const res = await fetch("/api/settings/email/verify-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ otp: emailOtp.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setEmailError(json.error || "Failed to verify code.");
+        return;
+      }
+
+      await fetchSettings();
+      toast.success("Email verified and saved to your account.");
+      handleEmailDialogOpenChange(false);
+    } catch {
+      setEmailError("Network error while verifying code.");
+    } finally {
+      setEmailLoading(false);
     }
   };
 
@@ -337,6 +456,40 @@ export default function SettingsPage() {
 
           <SectionCard title="Account Info">
             <SettingRow icon={User} title="Username" description={userData?.username ? `@${userData.username}` : "Not set"} onClick={() => router.push(`/${userData?.username}`)} />
+            <SettingRow
+              icon={Mail}
+              title="Email"
+              description={
+                userData?.email ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-white/70">{userData.email}</span>
+                    {userData.emailVerified ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400 border border-emerald-500/30">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Verified
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-400 border border-amber-500/30">
+                        Not verified
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  "Not added"
+                )
+              }
+              right={
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleOpenEmailDialog}
+                  className="bg-white/5 border-white/10 text-white hover:bg-white/10 rounded-xl text-xs font-semibold h-8 px-3"
+                >
+                  {hasVerifiedEmail ? "Change Email" : userData?.email ? "Verify Email" : "Add Email"}
+                </Button>
+              }
+            />
             {profile?.website && <SettingRow icon={Globe} title="Website" description={profile.website} />}
             <SettingRow
               icon={Info}
@@ -997,6 +1150,133 @@ export default function SettingsPage() {
               </Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Add / Change Email Dialog ──────────────────────────────────────── */}
+      <Dialog open={emailDialogOpen} onOpenChange={handleEmailDialogOpenChange}>
+        <DialogContent className="bg-zinc-900 border border-white/10 rounded-3xl max-w-sm">
+          <DialogHeader>
+            <div className="mx-auto mb-3 h-12 w-12 rounded-full bg-blue-500/15 border border-blue-500/30 flex items-center justify-center">
+              <Mail className="h-5 w-5 text-blue-400" />
+            </div>
+            <DialogTitle className="text-white text-xl font-bold text-center">
+              {hasVerifiedEmail ? "Change Email Address" : "Add Email Address"}
+            </DialogTitle>
+            <DialogDescription className="text-white/50 text-sm text-center">
+              {emailStep === "form"
+                ? "Enter an email address to receive a 6-digit verification code."
+                : `Enter the 6-digit code sent to ${emailInput}.`}
+            </DialogDescription>
+          </DialogHeader>
+
+          {emailStep === "form" ? (
+            <div className="mt-2 space-y-3">
+              {emailError && (
+                <p className="text-xs text-red-400 text-center bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
+                  {emailError}
+                </p>
+              )}
+              <div className="space-y-1.5">
+                <Label className="text-white/70 text-sm">Email address</Label>
+                <Input
+                  type="email"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  placeholder="you@example.com"
+                  disabled={emailLoading}
+                  className="bg-white/5 border-white/10 text-white placeholder:text-white/30"
+                />
+              </div>
+
+              {hasVerifiedEmail && (
+                <div className="space-y-1.5">
+                  <Label className="text-white/70 text-sm">Current password</Label>
+                  <Input
+                    type="password"
+                    value={emailCurrentPassword}
+                    onChange={(e) => setEmailCurrentPassword(e.target.value)}
+                    placeholder="Enter your current password"
+                    disabled={emailLoading}
+                    className="bg-white/5 border-white/10 text-white placeholder:text-white/30"
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleEmailDialogOpenChange(false)}
+                  disabled={emailLoading}
+                  className="flex-1 bg-transparent border-white/10 text-white hover:bg-white/10 rounded-xl"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleRequestEmailOtp}
+                  disabled={emailLoading || !emailInput.trim() || (hasVerifiedEmail && !emailCurrentPassword)}
+                  className="flex-1 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl"
+                >
+                  {emailLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Send Code"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-2 space-y-3">
+              {emailError && (
+                <p className="text-xs text-red-400 text-center bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
+                  {emailError}
+                </p>
+              )}
+              <div className="space-y-1.5">
+                <Label className="text-white/70 text-sm">6-digit verification code</Label>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={emailOtp}
+                  onChange={(e) => setEmailOtp(e.target.value.replace(/[^0-9]/g, ""))}
+                  placeholder="000000"
+                  disabled={emailLoading}
+                  className="bg-white/5 border-white/10 text-white text-center text-xl tracking-[0.35em] placeholder:text-white/20"
+                />
+              </div>
+
+              <Button
+                type="button"
+                onClick={handleVerifyEmailOtp}
+                disabled={emailLoading || emailOtp.length !== 6}
+                className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl"
+              >
+                {emailLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify & Save Email"}
+              </Button>
+
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailStep("form");
+                    setEmailOtp("");
+                    setEmailError("");
+                  }}
+                  disabled={emailLoading}
+                  className="text-xs text-white/50 hover:text-white transition-colors"
+                >
+                  Edit email
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRequestEmailOtp}
+                  disabled={emailLoading || emailCooldown > 0}
+                  className="text-xs font-semibold text-blue-400 hover:text-blue-300 disabled:text-white/30 transition-colors"
+                >
+                  {emailCooldown > 0 ? `Resend in ${emailCooldown}s` : "Resend code"}
+                </button>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

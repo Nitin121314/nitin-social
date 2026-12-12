@@ -4,6 +4,7 @@ import { db } from "@/server/db/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { compare, hash } from "bcryptjs";
+import { getSettingsEmailIdentifier } from "@/lib/settings-email";
 
 // Change Password — secure server action
 export async function changePasswordAction(currentPassword: string, newPassword: string) {
@@ -48,8 +49,13 @@ export async function deleteAccountAction(confirmPassword: string) {
   const isValid = await compare(confirmPassword, user.password);
   if (!isValid) throw new Error("Incorrect password. Account not deleted.");
 
-  // Prisma cascade delete will clean up relations
-  await db.user.delete({ where: { id: session.user.id } });
+  // Clean up any pending settings email verification challenge and delete account
+  await db.$transaction([
+    db.verificationToken.deleteMany({
+      where: { identifier: getSettingsEmailIdentifier(session.user.id) },
+    }),
+    db.user.delete({ where: { id: session.user.id } }),
+  ]);
 
   return { success: true };
 }
