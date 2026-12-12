@@ -34,19 +34,21 @@ export async function POST(request: Request) {
       );
     }
 
+    const lowerIdentifier = normalizedIdentifier.toLowerCase();
+
     // Lookup user
     const user = await db.user.findFirst({
       where: {
         OR: [
           { mobileNumber: normalizedIdentifier },
-          { email: normalizedIdentifier },
+          { email: { equals: lowerIdentifier, mode: "insensitive" } },
           { username: normalizedIdentifier },
         ],
       },
       select: { id: true, mobileNumber: true },
     });
 
-    if (!user || !user.mobileNumber) {
+    if (!user) {
       // Increment limit securely without revealing account non-existence
       await checkRateLimit("verify_otp_account", hashedId, 5, 1000 * 60 * 15, true);
       return NextResponse.json({ error: "Sorry, invalid OTP." }, { status: 400 });
@@ -94,17 +96,20 @@ export async function POST(request: Request) {
 
     let isApproved = false;
 
-    if (isDevOtpMode()) {
-      // SAFE DEVELOPMENT MODE: Verify hashed OTP via bcrypt
+    if (resetSession.otpHash !== "TWILIO_VERIFY") {
+      // Email OTP (dev/production) and Dev SMS OTP: verify hashed OTP via bcrypt
       isApproved = await bcrypt.compare(otp, resetSession.otpHash);
-    } else {
+    } else if (!isDevOtpMode() && user.mobileNumber) {
       // PRODUCTION / TWILIO VERIFY MODE: Verify via Twilio Verify API v2
       const e164Phone = normalizeToE164(user.mobileNumber);
       try {
         const verifyStatus = await checkTwilioVerification(e164Phone, otp);
         isApproved = verifyStatus === "approved";
-      } catch (error: any) {
-        console.error("[Twilio Verify Check Error]:", error?.message || "Verification check failed");
+      } catch (error: unknown) {
+        console.error(
+          "[Twilio Verify Check Error]:",
+          error instanceof Error ? error.message : "Verification check failed"
+        );
         isApproved = false;
       }
     }

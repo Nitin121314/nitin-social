@@ -2,8 +2,26 @@ import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
 import { normalizeToE164, sendTwilioVerification, generateRandom4DigitOtp } from "@/lib/otp-service";
+import { sendPasswordResetOtpEmail } from "@/lib/email-service";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isDevOtpMode } from "@/lib/env";
+
+async function persistPasswordResetSession(userId: string, otpHash: string, expiresAt: Date) {
+  await db.$transaction([
+    db.passwordReset.updateMany({
+      where: { userId, used: false },
+      data: { used: true },
+    }),
+    db.passwordReset.create({
+      data: {
+        userId,
+        otpHash,
+        expiresAt,
+        attempts: 0,
+      },
+    }),
+  ]);
+}
 
 export async function POST(request: Request) {
   try {
@@ -15,11 +33,13 @@ export async function POST(request: Request) {
     }
 
     const normalizedIdentifier = String(identifier).trim().replace(/\s/g, "");
+    const lowerIdentifier = normalizedIdentifier.toLowerCase();
+    const isEmailIdentifier = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedIdentifier);
 
     // Rate Limiting (Server-side)
     const { hashIdentifier, getClientIp } = await import("@/lib/rate-limit");
     const ip = getClientIp(request);
-    const hashedId = hashIdentifier(normalizedIdentifier.toLowerCase());
+    const hashedId = hashIdentifier(lowerIdentifier);
 
     const ipLimit = await checkRateLimit("otp_req_ip", ip, 5, 1000 * 60 * 60);
     if (!ipLimit.success) {
@@ -31,16 +51,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Too many attempts. Please try again later." }, { status: 429 });
     }
 
-    // Lookup user by mobileNumber, email, or username
+    // Lookup user by mobileNumber, case-insensitive email, or username
     const user = await db.user.findFirst({
       where: {
         OR: [
           { mobileNumber: normalizedIdentifier },
-          { email: normalizedIdentifier },
+          { email: { equals: lowerIdentifier, mode: "insensitive" } },
           { username: normalizedIdentifier },
         ],
       },
-      select: { id: true, mobileNumber: true },
+      select: {
+        id: true,
+        mobileNumber: true,
+        email: true,
+        emailVerified: true,
+      },
     });
 
     // Generic response to prevent account enumeration
@@ -48,7 +73,14 @@ export async function POST(request: Request) {
       message: "If an account exists for these details, we will send a verification code.",
     });
 
-    if (!user || !user.mobileNumber) {
+    const hasVerifiedMatchingEmail =
+      isEmailIdentifier &&
+      Boolean(user?.email && user.emailVerified && user.email.toLowerCase() === lowerIdentifier);
+
+    const shouldSendEmailOtp = hasVerifiedMatchingEmail;
+    const shouldSendSmsOtp = !shouldSendEmailOtp && Boolean(user?.mobileNumber);
+
+    if (!user || (!shouldSendEmailOtp && !shouldSendSmsOtp)) {
       return genericResponse;
     }
 
@@ -71,20 +103,26 @@ export async function POST(request: Request) {
       }
     }
 
-    // Normalize phone number to E.164 (+91XXXXXXXXXX)
-    const e164Phone = normalizeToE164(user.mobileNumber);
-    const masked = "******" + e164Phone.slice(-4);
-
-    // Invalidate prior unused reset sessions for this user
-    await db.passwordReset.updateMany({
-      where: { userId: user.id, used: false },
-      data: { used: true },
-    });
-
     // 5-minute OTP expiry window
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
-    if (isDevOtpMode()) {
+    if (shouldSendEmailOtp && user.email) {
+      const emailOtp = generateRandom4DigitOtp();
+      const otpHash = await bcrypt.hash(emailOtp, 10);
+
+      try {
+        await sendPasswordResetOtpEmail(user.email, emailOtp);
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : "Failed to deliver password reset email";
+        console.error("[Forgot Password Email Error]:", errorMessage);
+        return NextResponse.json(
+          { error: "Failed to send verification email. Please try again." },
+          { status: 500 }
+        );
+      }
+
+      await persistPasswordResetSession(user.id, otpHash, expiresAt);
+    } else if (isDevOtpMode()) {
       // SAFE DEVELOPMENT MODE:
       // 1. Generate random 4-digit OTP (never fixed like 1234)
       const devOtp = generateRandom4DigitOtp();
@@ -93,37 +131,26 @@ export async function POST(request: Request) {
       const otpHash = await bcrypt.hash(devOtp, 10);
 
       // 3. Save hashed OTP session
-      await db.passwordReset.create({
-        data: {
-          userId: user.id,
-          otpHash,
-          expiresAt,
-          attempts: 0,
-        },
-      });
+      await persistPasswordResetSession(user.id, otpHash, expiresAt);
 
       // 4. Output ONLY the OTP to the server terminal for local developer testing
       console.log(`[DEV OTP] Forgot Password OTP generated for development testing: ${devOtp}`);
     } else {
       // PRODUCTION / TWILIO VERIFY MODE:
-      await db.passwordReset.create({
-        data: {
-          userId: user.id,
-          otpHash: "TWILIO_VERIFY",
-          expiresAt,
-          attempts: 0,
-        },
-      });
+      const e164Phone = normalizeToE164(user.mobileNumber!);
 
       try {
         await sendTwilioVerification(e164Phone);
-      } catch (error: any) {
-        console.error("[Twilio Verify Error]:", error?.message || "Failed to trigger verification");
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : "Failed to trigger verification";
+        console.error("[Twilio Verify Error]:", errorMessage);
         return NextResponse.json(
           { error: "Failed to send verification SMS. Please check your service configuration." },
           { status: 500 }
         );
       }
+
+      await persistPasswordResetSession(user.id, "TWILIO_VERIFY", expiresAt);
     }
 
     return genericResponse;

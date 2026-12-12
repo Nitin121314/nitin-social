@@ -7,6 +7,7 @@ import { isDevOtpMode } from "./env";
 export interface EmailProvider {
   name: string;
   sendVerificationOtp(to: string, otp: string): Promise<boolean>;
+  sendPasswordResetOtp(to: string, otp: string): Promise<boolean>;
 }
 
 /**
@@ -22,6 +23,14 @@ export class DevEmailProvider implements EmailProvider {
       throw new Error("DevEmailProvider cannot be used in production mode.");
     }
     console.log(`[DEV EMAIL OTP] Verification code for ${to}: ${otp}`);
+    return true;
+  }
+
+  async sendPasswordResetOtp(to: string, otp: string): Promise<boolean> {
+    if (!isDevOtpMode()) {
+      throw new Error("DevEmailProvider cannot be used in production mode.");
+    }
+    console.log(`[DEV EMAIL OTP] Password reset code for ${to}: ${otp}`);
     return true;
   }
 }
@@ -82,10 +91,6 @@ export class BrevoEmailProvider implements EmailProvider {
   ) {}
 
   async sendVerificationOtp(to: string, otp: string): Promise<boolean> {
-    const controller = new AbortController();
-    const timeoutMs = 10_000;
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
     const subject = "Your Nitin Social verification code";
     const text = [
       "Nitin Social Email Verification",
@@ -96,23 +101,71 @@ export class BrevoEmailProvider implements EmailProvider {
       "If you did not request to sign up for Nitin Social, you can safely ignore this email.",
     ].join("\n");
 
-    const html = `
+    const html = this.buildOtpHtml({
+      heading: "Nitin Social",
+      intro: "Use the verification code below to verify your email address:",
+      otp,
+      ignoreNotice: "If you did not request to sign up for Nitin Social, you can safely ignore this email.",
+    });
+
+    return this.sendEmail({ to, subject, html, text });
+  }
+
+  async sendPasswordResetOtp(to: string, otp: string): Promise<boolean> {
+    const subject = "Reset your Nitin Social password";
+    const text = [
+      "Nitin Social Password Reset",
+      "",
+      `Your password reset code is: ${otp}`,
+      "",
+      "Use this verification code to reset your Nitin Social password. This code expires in 5 minutes.",
+      "If you did not request a password reset for Nitin Social, you can safely ignore this email.",
+    ].join("\n");
+
+    const html = this.buildOtpHtml({
+      heading: "Nitin Social Password Reset",
+      intro: "Use the verification code below to reset your Nitin Social password:",
+      otp,
+      ignoreNotice: "If you did not request a password reset for Nitin Social, you can safely ignore this email.",
+    });
+
+    return this.sendEmail({ to, subject, html, text });
+  }
+
+  private buildOtpHtml(params: {
+    heading: string;
+    intro: string;
+    otp: string;
+    ignoreNotice: string;
+  }): string {
+    return `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111827;">
-        <h2 style="margin: 0 0 12px; font-size: 20px; font-weight: 600;">Nitin Social</h2>
+        <h2 style="margin: 0 0 12px; font-size: 20px; font-weight: 600;">${params.heading}</h2>
         <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: #374151;">
-          Use the verification code below to verify your email address:
+          ${params.intro}
         </p>
         <div style="margin: 20px 0; padding: 16px; background-color: #f3f4f6; border-radius: 8px; text-align: center; font-size: 28px; font-weight: 700; letter-spacing: 6px; color: #111827;">
-          ${otp}
+          ${params.otp}
         </div>
         <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #4b5563;">
           This verification code expires in 5 minutes.
         </p>
         <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #6b7280;">
-          If you did not request to sign up for Nitin Social, you can safely ignore this email.
+          ${params.ignoreNotice}
         </p>
       </div>
     `.trim();
+  }
+
+  private async sendEmail(params: {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+  }): Promise<boolean> {
+    const controller = new AbortController();
+    const timeoutMs = 10_000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetch("https://api.brevo.com/v3/smtp/email", {
@@ -127,10 +180,10 @@ export class BrevoEmailProvider implements EmailProvider {
             email: this.sender.email,
             name: this.sender.name,
           },
-          to: [{ email: to }],
-          subject,
-          htmlContent: html,
-          textContent: text,
+          to: [{ email: params.to }],
+          subject: params.subject,
+          htmlContent: params.html,
+          textContent: params.text,
         }),
         signal: controller.signal,
       });
@@ -167,6 +220,13 @@ export class UnconfiguredEmailProvider implements EmailProvider {
       "Email delivery service is currently not configured for production. Please configure an email service provider."
     );
   }
+
+  async sendPasswordResetOtp(to: string): Promise<boolean> {
+    console.warn(`[Email Service Warning] Attempted to send password reset email to ${to}, but no production email provider is configured.`);
+    throw new Error(
+      "Email delivery service is currently not configured for production. Please configure an email service provider."
+    );
+  }
 }
 
 /**
@@ -192,4 +252,12 @@ export function getEmailProvider(): EmailProvider {
 export async function sendEmailVerificationOtp(to: string, otp: string): Promise<boolean> {
   const provider = getEmailProvider();
   return provider.sendVerificationOtp(to, otp);
+}
+
+/**
+ * Sends a password-reset OTP email using the active provider abstraction.
+ */
+export async function sendPasswordResetOtpEmail(to: string, otp: string): Promise<boolean> {
+  const provider = getEmailProvider();
+  return provider.sendPasswordResetOtp(to, otp);
 }
