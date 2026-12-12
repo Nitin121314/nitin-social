@@ -2,22 +2,34 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
-import { writeFile, mkdir } from "fs/promises";
-import { join } from "path";
-import { v4 as uuidv4 } from "uuid";
-import { existsSync } from "fs";
+import { del } from "@vercel/blob";
 
-// Allowed image MIME types
-const ALLOWED_MIME_TYPES: Record<string, string> = {
-  jpeg: "jpg",
-  jpg:  "jpg",
-  png:  "png",
-  gif:  "gif",
-  webp: "webp",
-  avif: "avif",
-};
+const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif|avif)$/i;
+const LOCAL_DEV_UPLOAD_REGEX =
+  /^\/uploads\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(jpe?g|png|webp|gif|avif)$/;
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
+function getBlobToken(): string | undefined {
+  return process.env.NITIN_PUBLIC_READ_WRITE_TOKEN || process.env.BLOB_READ_WRITE_TOKEN;
+}
+
+function isTrustedBlobImageUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith(".public.blob.vercel-storage.com")) return false;
+    if (parsed.pathname.includes("..") || parsed.pathname.includes("\\")) return false;
+    if (parsed.search || parsed.hash) return false;
+    return IMAGE_EXT_REGEX.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedProfileImageUrl(value: string): boolean {
+  return isTrustedBlobImageUrl(value) || LOCAL_DEV_UPLOAD_REGEX.test(value);
+}
 
 // GET /api/profile — return own profile fields for Edit Profile form
 export async function GET() {
@@ -63,7 +75,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
 
-    const { name, username, bio, website, gender, isPrivate, imageDataUrl } = body as Record<string, unknown>;
+    const { name, username, bio, website, gender, isPrivate, imageUrl } = body as Record<string, unknown>;
 
     // ── Username validation ──────────────────────────────────────────────
     let cleanUsername: string | undefined;
@@ -107,49 +119,35 @@ export async function PATCH(req: Request) {
       cleanBio = String(bio).trim().slice(0, 500);
     }
 
-    // ── Image validation + storage ───────────────────────────────────────
-    let imageUrl: string | undefined;
-    if (imageDataUrl !== undefined && imageDataUrl !== null) {
-      if (typeof imageDataUrl !== "string" || !imageDataUrl.startsWith("data:image/")) {
+    // ── Avatar URL validation (Blob URL, local /uploads UUID, or null) ────
+    let nextImage: string | null | undefined;
+    if (imageUrl !== undefined) {
+      if (imageUrl === null) {
+        nextImage = null;
+      } else if (typeof imageUrl === "string") {
+        const trimmedUrl = imageUrl.trim();
+        if (!trimmedUrl || !isAllowedProfileImageUrl(trimmedUrl)) {
+          return NextResponse.json(
+            { error: "Invalid profile image URL." },
+            { status: 422 }
+          );
+        }
+        nextImage = trimmedUrl;
+      } else {
         return NextResponse.json(
-          { error: "Invalid image format. Must be a base64 data URL." },
+          { error: "Invalid profile image URL." },
           { status: 422 }
         );
       }
-
-      // Parse: data:image/<ext>;base64,<data>
-      const matches = imageDataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,([A-Za-z0-9+/=]+)$/);
-      if (!matches || !matches[1] || !matches[2]) {
-        return NextResponse.json(
-          { error: "Malformed image data. Please try a different image." },
-          { status: 422 }
-        );
-      }
-
-      const rawExt = matches[1].toLowerCase();
-      const ext    = ALLOWED_MIME_TYPES[rawExt];
-      if (!ext) {
-        return NextResponse.json(
-          { error: `Unsupported image type "${rawExt}". Use JPEG, PNG, WebP, GIF, or AVIF.` },
-          { status: 422 }
-        );
-      }
-
-      const buffer = Buffer.from(matches[2], "base64");
-      if (buffer.length > MAX_IMAGE_BYTES) {
-        return NextResponse.json(
-          { error: "Image must be smaller than 10 MB." },
-          { status: 422 }
-        );
-      }
-
-      // Path-traversal-safe filename using UUID only
-      const filename    = `${uuidv4()}.${ext}`;
-      const uploadsDir  = join(process.cwd(), "public", "uploads");
-      if (!existsSync(uploadsDir)) await mkdir(uploadsDir, { recursive: true });
-      await writeFile(join(uploadsDir, filename), buffer);
-      imageUrl = `/uploads/${filename}`;
     }
+
+    const existingUser =
+      nextImage !== undefined
+        ? await db.user.findUnique({
+            where: { id: session.user.id },
+            select: { image: true },
+          })
+        : null;
 
     // ── Update User (name, username, image) ──────────────────────────────
     const updatedUser = await db.user.update({
@@ -157,7 +155,7 @@ export async function PATCH(req: Request) {
       data: {
         ...(cleanName     !== undefined && { name: cleanName }),
         ...(cleanUsername !== undefined && { username: cleanUsername }),
-        ...(imageUrl      !== undefined && { image: imageUrl }),
+        ...(nextImage     !== undefined && { image: nextImage }),
       },
       select: { id: true, name: true, username: true, image: true },
     });
@@ -176,6 +174,23 @@ export async function PATCH(req: Request) {
         update: profileData,
         create: { userId: session.user.id, ...profileData },
       });
+    }
+
+    // ── Non-fatal cleanup of replaced Vercel Blob avatar ─────────────────
+    const previousImage = existingUser?.image;
+    const blobToken = getBlobToken();
+    if (
+      nextImage !== undefined &&
+      previousImage &&
+      previousImage !== updatedUser.image &&
+      isTrustedBlobImageUrl(previousImage) &&
+      blobToken
+    ) {
+      try {
+        await del(previousImage, { token: blobToken });
+      } catch (cleanupErr) {
+        console.error("[PATCH /api/profile] Non-fatal old avatar cleanup error:", cleanupErr);
+      }
     }
 
     return NextResponse.json({ success: true, user: updatedUser });

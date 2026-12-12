@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useTransition } from "react";
+import { useState, useRef, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
   Dialog,
@@ -26,6 +26,15 @@ interface InitialData {
   image: string;
 }
 
+const ALLOWED_AVATAR_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
+const MAX_AVATAR_BYTES = 4.5 * 1024 * 1024;
+
 export default function EditProfileModal({ initialData }: { initialData: InitialData }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -39,33 +48,50 @@ export default function EditProfileModal({ initialData }: { initialData: Initial
   const [gender, setGender]     = useState(initialData.gender);
   const [isPrivate, setIsPrivate] = useState(initialData.isPrivate);
   const [imagePreview, setImagePreview] = useState(initialData.image);
-  const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
+  const [selectedAvatarFile, setSelectedAvatarFile] = useState<File | null>(null);
   const [error, setError]       = useState("");
   const [success, setSuccess]   = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewObjectUrlRef = useRef<string | null>(null);
+
+  const revokePreviewObjectUrl = () => {
+    if (previewObjectUrlRef.current) {
+      URL.revokeObjectURL(previewObjectUrlRef.current);
+      previewObjectUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewObjectUrlRef.current) {
+        URL.revokeObjectURL(previewObjectUrlRef.current);
+      }
+    };
+  }, []);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      setError("Please select a valid image file.");
+    const mimeType = file.type.split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_AVATAR_MIME_TYPES.has(mimeType)) {
+      setError("Unsupported image format. Use JPEG, PNG, WebP, GIF, or AVIF.");
+      e.target.value = "";
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setError("Image must be smaller than 10 MB.");
+    if (file.size > MAX_AVATAR_BYTES) {
+      setError("Image must be 4.5 MB or smaller.");
+      e.target.value = "";
       return;
     }
 
     setError("");
+    revokePreviewObjectUrl();
     const objectUrl = URL.createObjectURL(file);
+    previewObjectUrlRef.current = objectUrl;
     setImagePreview(objectUrl);
-
-    // Read as base64 for upload
-    const reader = new FileReader();
-    reader.onload = () => setImageDataUrl(reader.result as string);
-    reader.readAsDataURL(file);
+    setSelectedAvatarFile(file);
   };
 
   const handleSave = () => {
@@ -80,36 +106,79 @@ export default function EditProfileModal({ initialData }: { initialData: Initial
     }
 
     startTransition(async () => {
+      let uploadedImageUrl: string | undefined;
+      let uploadedDeleteToken: string | undefined;
+
       try {
+        if (selectedAvatarFile) {
+          const formData = new FormData();
+          formData.append("file", selectedAvatarFile);
+
+          const uploadRes = await fetch("/api/upload", {
+            method: "POST",
+            body: formData,
+          });
+          const uploadData = await uploadRes.json().catch(() => null);
+
+          if (
+            !uploadRes.ok ||
+            !uploadData?.success ||
+            uploadData.type !== "IMAGE" ||
+            typeof uploadData.url !== "string" ||
+            !uploadData.url
+          ) {
+            setError(uploadData?.error || "Failed to upload photo. Please try again.");
+            return;
+          }
+
+          uploadedImageUrl = uploadData.url;
+          uploadedDeleteToken =
+            typeof uploadData.deleteToken === "string" ? uploadData.deleteToken : undefined;
+        }
+
         const res = await fetch("/api/profile", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            name:        name.trim(),
-            username:    username.trim().toLowerCase(),
-            bio:         bio.trim(),
-            website:     website.trim(),
-            gender:      gender.trim(),
+            name:      name.trim(),
+            username:  username.trim().toLowerCase(),
+            bio:       bio.trim(),
+            website:   website.trim(),
+            gender:    gender.trim(),
             isPrivate,
-            imageDataUrl,
+            ...(uploadedImageUrl !== undefined ? { imageUrl: uploadedImageUrl } : {}),
           }),
         });
 
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
         if (!res.ok) {
-          setError(data.error ?? "Failed to save. Please try again.");
+          if (uploadedImageUrl && uploadedDeleteToken) {
+            await fetch("/api/upload", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: uploadedImageUrl, deleteToken: uploadedDeleteToken }),
+            }).catch(() => {});
+          }
+          setError(data?.error ?? "Failed to save. Please try again.");
           return;
         }
 
         setSuccess(true);
         // Navigate to new username if it changed
-        const newUsername = data.user?.username ?? username.trim().toLowerCase();
+        const newUsername = data?.user?.username ?? username.trim().toLowerCase();
         setTimeout(() => {
           setOpen(false);
           router.push(`/${newUsername}`);
           router.refresh(); // revalidate server components
         }, 800);
       } catch {
+        if (uploadedImageUrl && uploadedDeleteToken) {
+          await fetch("/api/upload", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: uploadedImageUrl, deleteToken: uploadedDeleteToken }),
+          }).catch(() => {});
+        }
         setError("Network error. Please try again.");
       }
     });
@@ -118,6 +187,7 @@ export default function EditProfileModal({ initialData }: { initialData: Initial
   const handleOpenChange = (o: boolean) => {
     if (!o) {
       // Reset to initial values when closing without saving
+      revokePreviewObjectUrl();
       setName(initialData.name);
       setUsername(initialData.username);
       setBio(initialData.bio);
@@ -125,7 +195,8 @@ export default function EditProfileModal({ initialData }: { initialData: Initial
       setGender(initialData.gender);
       setIsPrivate(initialData.isPrivate);
       setImagePreview(initialData.image);
-      setImageDataUrl(null);
+      setSelectedAvatarFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setError("");
       setSuccess(false);
     }
@@ -176,7 +247,7 @@ export default function EditProfileModal({ initialData }: { initialData: Initial
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
               className="hidden"
               onChange={handleFileSelect}
             />

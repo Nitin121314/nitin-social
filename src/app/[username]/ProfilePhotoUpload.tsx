@@ -13,7 +13,16 @@ interface ProfilePhotoUploadProps {
   isPrivate: boolean;
 }
 
-export default function ProfilePhotoUpload({ currentImageUrl, username, initial, isPrivate }: ProfilePhotoUploadProps) {
+const ALLOWED_AVATAR_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
+const MAX_AVATAR_BYTES = 4.5 * 1024 * 1024;
+
+export default function ProfilePhotoUpload({ currentImageUrl, username, initial }: ProfilePhotoUploadProps) {
   const [loading, setLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -22,45 +31,69 @@ export default function ProfilePhotoUpload({ currentImageUrl, username, initial,
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please select an image file.");
+    const mimeType = file.type.split(";")[0].trim().toLowerCase();
+    if (!ALLOWED_AVATAR_MIME_TYPES.has(mimeType)) {
+      toast.error("Unsupported image format. Use JPEG, PNG, WebP, GIF, or AVIF.");
+      e.target.value = "";
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error("Image must be smaller than 10MB.");
+    if (file.size > MAX_AVATAR_BYTES) {
+      toast.error("Image must be 4.5MB or smaller.");
+      e.target.value = "";
       return;
     }
 
     setLoading(true);
+    let uploadedUrl: string | undefined;
+    let uploadedDeleteToken: string | undefined;
 
     try {
-      // Convert to base64
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64Data = reader.result as string;
+      const formData = new FormData();
+      formData.append("file", file);
 
-        // Use the existing /api/profile endpoint to update
-        const res = await fetch("/api/profile", {
-          method: "PATCH",
+      const uploadRes = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const uploadData = await uploadRes.json().catch(() => null);
+
+      if (
+        !uploadRes.ok ||
+        !uploadData?.success ||
+        uploadData.type !== "IMAGE" ||
+        typeof uploadData.url !== "string" ||
+        !uploadData.url
+      ) {
+        throw new Error(uploadData?.error || "Failed to upload profile photo");
+      }
+
+      uploadedUrl = uploadData.url;
+      uploadedDeleteToken =
+        typeof uploadData.deleteToken === "string" ? uploadData.deleteToken : undefined;
+
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageUrl: uploadedUrl }),
+      });
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to update profile photo");
+      }
+
+      toast.success("Profile photo updated successfully!");
+      router.refresh();
+    } catch (error: unknown) {
+      if (uploadedUrl && uploadedDeleteToken) {
+        await fetch("/api/upload", {
+          method: "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ imageDataUrl: base64Data }),
-        });
-
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to update profile photo");
-
-        toast.success("Profile photo updated successfully!");
-        router.refresh();
-      };
-      
-      reader.onerror = () => {
-        throw new Error("Failed to read file");
-      };
-
-      reader.readAsDataURL(file);
-    } catch (error: any) {
-      toast.error(error.message || "An error occurred");
+          body: JSON.stringify({ url: uploadedUrl, deleteToken: uploadedDeleteToken }),
+        }).catch(() => {});
+      }
+      toast.error(error instanceof Error ? error.message : "An error occurred");
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
