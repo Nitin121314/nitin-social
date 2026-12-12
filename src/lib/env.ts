@@ -23,8 +23,8 @@ const envSchema = z.object({
   TWILIO_VERIFY_SERVICE_SID: z.string().optional(),
   TWILIO_VERIFY_SIGNUP_SERVICE_SID: z.string().optional(),
 
-  // Resend Email API (Required in production for email OTP delivery)
-  RESEND_API_KEY: z.string().optional(),
+  // Brevo Email API (Required in production for email OTP delivery)
+  BREVO_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
 });
 
