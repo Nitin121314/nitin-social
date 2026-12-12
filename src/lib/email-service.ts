@@ -27,6 +27,86 @@ export class DevEmailProvider implements EmailProvider {
 }
 
 /**
+ * Production email provider backed by the Resend HTTP API via native fetch.
+ */
+export class ResendEmailProvider implements EmailProvider {
+  name = "resend";
+
+  constructor(
+    private readonly apiKey: string,
+    private readonly from: string
+  ) {}
+
+  async sendVerificationOtp(to: string, otp: string): Promise<boolean> {
+    const controller = new AbortController();
+    const timeoutMs = 10_000;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    const subject = "Your Nitin Social verification code";
+    const text = [
+      "Nitin Social Email Verification",
+      "",
+      `Your verification code is: ${otp}`,
+      "",
+      "This verification code expires in 5 minutes.",
+      "If you did not request to sign up for Nitin Social, you can safely ignore this email.",
+    ].join("\n");
+
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #111827;">
+        <h2 style="margin: 0 0 12px; font-size: 20px; font-weight: 600;">Nitin Social</h2>
+        <p style="margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: #374151;">
+          Use the verification code below to verify your email address:
+        </p>
+        <div style="margin: 20px 0; padding: 16px; background-color: #f3f4f6; border-radius: 8px; text-align: center; font-size: 28px; font-weight: 700; letter-spacing: 6px; color: #111827;">
+          ${otp}
+        </div>
+        <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #4b5563;">
+          This verification code expires in 5 minutes.
+        </p>
+        <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #6b7280;">
+          If you did not request to sign up for Nitin Social, you can safely ignore this email.
+        </p>
+      </div>
+    `.trim();
+
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: this.from,
+          to: [to],
+          subject,
+          html,
+          text,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        console.error(`[Resend Email Error] Request failed with HTTP status ${response.status}.`);
+        throw new Error("Email delivery failed.");
+      }
+
+      return true;
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === "AbortError") {
+        console.error(`[Resend Email Error] Request timed out after ${timeoutMs}ms.`);
+      } else if (!(error instanceof Error && error.message === "Email delivery failed.")) {
+        console.error("[Resend Email Error] Failed to reach email delivery service.");
+      }
+      throw new Error("Failed to send verification email.");
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
+/**
  * Production provider placeholder when no third-party email provider is yet configured.
  * Throws a clean, safe operational error advising configuration requirements.
  */
@@ -49,9 +129,11 @@ export function getEmailProvider(): EmailProvider {
     return new DevEmailProvider();
   }
 
-  // Future pluggable providers can be checked here:
-  // if (process.env.RESEND_API_KEY) return new ResendEmailProvider(process.env.RESEND_API_KEY);
-  // if (process.env.SENDGRID_API_KEY) return new SendgridEmailProvider(process.env.SENDGRID_API_KEY);
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const from = process.env.EMAIL_FROM?.trim();
+  if (apiKey && from) {
+    return new ResendEmailProvider(apiKey, from);
+  }
 
   return new UnconfiguredEmailProvider();
 }

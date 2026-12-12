@@ -134,8 +134,9 @@ export async function POST(req: Request) {
       } else {
         try {
           await sendTwilioSignupVerification(pendingRecord.mobileNumber);
-        } catch (twilioErr: any) {
-          console.error("[Twilio Resend Error]:", twilioErr?.message || "Failed to trigger SMS resend");
+        } catch (twilioErr: unknown) {
+          const errorMessage = twilioErr instanceof Error ? twilioErr.message : "Failed to trigger SMS resend";
+          console.error("[Twilio Resend Error]:", errorMessage);
           return NextResponse.json(
             { success: false, error: "Failed to resend SMS. Please try again later." },
             { status: 500 }
@@ -143,25 +144,26 @@ export async function POST(req: Request) {
         }
       }
     } else {
+      try {
+        await sendEmailVerificationOtp(pendingRecord.email!, otp);
+      } catch (emailErr: unknown) {
+        const errorMessage = emailErr instanceof Error ? emailErr.message : "Failed to trigger email resend";
+        console.error("[Email Resend Error]:", errorMessage);
+        return NextResponse.json(
+          { success: false, error: "Failed to send verification email. Please try again." },
+          { status: 500 }
+        );
+      }
+
       await db.pendingSignup.update({
         where: { id: pendingRecord.id },
         data: {
           emailOtpHash: newHash,
           emailVerified: false,
-          otpSentAt: now,
+          otpSentAt: new Date(),
           attempts: 0, // Reset attempt counter for new OTP
         },
       });
-
-      try {
-        await sendEmailVerificationOtp(pendingRecord.email!, otp);
-      } catch (emailErr: any) {
-        console.error("[Email Resend Error]:", emailErr?.message || "Failed to trigger email resend");
-        return NextResponse.json(
-          { success: false, error: emailErr?.message || "Failed to resend verification email." },
-          { status: 500 }
-        );
-      }
     }
 
     return NextResponse.json({

@@ -105,11 +105,27 @@ export async function POST(req: Request) {
       }
     }
 
-    // 8. Generate 6-digit OTP and store hash
+    // 8. Generate 6-digit OTP and hash before delivery
     const otp = generateRandom6DigitOtp();
     const emailOtpHash = await bcrypt.hash(otp, 10);
-    const now = new Date();
 
+    // 9. Send Email OTP via abstraction service before persisting OTP/cooldown state
+    try {
+      await sendEmailVerificationOtp(emailClean, otp);
+    } catch (emailError: unknown) {
+      const errorMessage = emailError instanceof Error ? emailError.message : "Failed to deliver email";
+      console.error("[Email Verification Dispatch Error]:", errorMessage);
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Failed to send verification email. Please try again.",
+        },
+        { status: 500 }
+      );
+    }
+
+    // 10. Commit OTP hash and cooldown timestamp only after email delivery succeeds
+    const now = new Date();
     await db.pendingSignup.update({
       where: { id: pendingRecord.id },
       data: {
@@ -120,20 +136,6 @@ export async function POST(req: Request) {
         attempts: 0,
       },
     });
-
-    // 9. Send Email OTP via abstraction service
-    try {
-      await sendEmailVerificationOtp(emailClean, otp);
-    } catch (emailError: any) {
-      console.error("[Email Verification Dispatch Error]:", emailError?.message || "Failed to deliver email");
-      return NextResponse.json(
-        {
-          success: false,
-          error: emailError?.message || "Failed to send verification email. Please check the email service configuration.",
-        },
-        { status: 500 }
-      );
-    }
 
     return NextResponse.json({
       success: true,
