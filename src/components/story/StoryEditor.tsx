@@ -32,6 +32,29 @@ const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   objectFit: "contain", backgroundColor: "#000000", scale: 1, rotation: 0, x: 0, y: 0
 };
 
+const ALLOWED_STORY_VIDEO_TYPES = new Set([
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+]);
+const MAX_COMPOSITE_VIDEO_BYTES = 3_500_000; // 3.5 MB decimal (matches /api/video-composite)
+const MAX_COMPOSITE_OVERLAY_BYTES = 700_000; // 700 KB decimal (matches /api/video-composite)
+const MAX_COMPOSITE_TOTAL_BYTES = 4_200_000; // 4.2 MB combined ceiling leaving ~300 KB multipart headroom under 4.5 MB
+const MAX_PLAIN_VIDEO_BYTES = 4_200_000; // 4.2 MB decimal (safely under Vercel 4.5 MB limit and /api/upload 4.5 MiB cap)
+
+async function cleanupUploadedMedia(url?: string, deleteToken?: string) {
+  if (!url || !deleteToken) return;
+  try {
+    await fetch("/api/upload", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, deleteToken }),
+    });
+  } catch (cleanupErr) {
+    console.error("Failed to clean up orphaned media", cleanupErr);
+  }
+}
+
 const emptySubscribe = () => () => {};
 
 export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
@@ -125,9 +148,24 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setSelectedFile(e.target.files[0]);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const mimeType = file.type.split(";")[0].trim().toLowerCase();
+    if (mimeType.startsWith("video/")) {
+      if (!ALLOWED_STORY_VIDEO_TYPES.has(mimeType)) {
+        toast.error("Unsupported video format. Use MP4, MOV, or WebM.");
+        e.target.value = "";
+        return;
+      }
+      if (file.size > MAX_PLAIN_VIDEO_BYTES) {
+        toast.error("Video must be 4.2 MB or smaller.");
+        e.target.value = "";
+        return;
+      }
     }
+
+    setSelectedFile(file);
   };
 
   const handleAddToStory = async () => {
@@ -156,67 +194,121 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
         
         finalFile = new File([blob], "story_export.jpg", { type: "image/jpeg" });
       } else {
-        // Phase 5B.3.2: Client Overlay Extraction & Compositing
-        // We need a transparent PNG of all text, stickers, and drawings to send to the server for compositing.
-        const exportContainer = document.getElementById("story-export-canvas");
-        if (!exportContainer) throw new Error("Could not find canvas container");
-        
+        const videoMime = finalFile.type.split(";")[0].trim().toLowerCase();
+        if (!ALLOWED_STORY_VIDEO_TYPES.has(videoMime)) {
+          throw new Error("Unsupported video format. Use MP4, MOV, or WebM.");
+        }
+
         const hasEdits = layers.length > 0 || strokes.length > 0;
-        let overlayBlob: Blob | null = null;
-        
-        if (hasEdits) {
-          const videoEl = exportContainer.querySelector("video");
-          const originalVisibility = videoEl ? videoEl.style.visibility : "";
-          
-          try {
-            if (videoEl) videoEl.style.visibility = "hidden";
-            
-            const targetWidth = 1080;
-            const currentWidth = exportContainer.clientWidth || targetWidth;
-            const scaleRatio = targetWidth / currentWidth;
-  
-            overlayBlob = await toBlob(exportContainer, {
-              pixelRatio: scaleRatio,
-              backgroundColor: 'rgba(0,0,0,0)'
-            });
-            
-            if (!overlayBlob) throw new Error("Canvas to overlay blob conversion failed");
-          } finally {
-            if (videoEl) videoEl.style.visibility = originalVisibility;
+        const isPlainContainVideo = !hasEdits && mediaSettings.objectFit === "contain";
+
+        let uploadedUrl: string;
+        let uploadedDeleteToken: string | undefined;
+
+        if (isPlainContainVideo) {
+          if (finalFile.size > MAX_PLAIN_VIDEO_BYTES) {
+            throw new Error("Video must be 4.2 MB or smaller.");
           }
-        }
 
-        // Send to Phase 5B.3.2 API route
-        const formData = new FormData();
-        formData.append("video", finalFile);
-        if (hasEdits && overlayBlob) {
-          formData.append("overlay", overlayBlob, "overlay.png");
-        }
-        formData.append("metadata", JSON.stringify({
-          objectFit: mediaSettings.objectFit,
-          backgroundColor: mediaSettings.backgroundColor,
-          hasEdits
-        }));
+          const formData = new FormData();
+          formData.append("file", finalFile);
 
-        console.warn("[Phase 5B.3.2] Sending video and overlay to /api/video-composite...");
+          const uploadRes = await fetch("/api/upload", { method: "POST", body: formData });
+          const uploadData = await uploadRes.json().catch(() => null);
+
+          if (
+            !uploadRes.ok ||
+            !uploadData?.success ||
+            uploadData.type !== "VIDEO" ||
+            typeof uploadData.url !== "string" ||
+            !uploadData.url
+          ) {
+            if (uploadRes.status === 413) {
+              throw new Error("Video is too large to upload. Please choose a smaller video.");
+            }
+            throw new Error(uploadData?.error || "Video upload failed.");
+          }
+
+          uploadedUrl = uploadData.url;
+          uploadedDeleteToken =
+            typeof uploadData.deleteToken === "string" ? uploadData.deleteToken : undefined;
+        } else {
+          if (finalFile.size > MAX_COMPOSITE_VIDEO_BYTES) {
+            throw new Error(
+              "Edited or cropped story videos must be 3.5 MB or smaller."
+            );
+          }
+
+          // Phase 5B.3.2: Client Overlay Extraction & Compositing
+          // We need a transparent PNG of all text, stickers, and drawings to send to the server for compositing.
+          const exportContainer = document.getElementById("story-export-canvas");
+          if (!exportContainer) throw new Error("Could not find canvas container");
+
+          let overlayBlob: Blob | null = null;
+
+          if (hasEdits) {
+            const videoEl = exportContainer.querySelector("video");
+            const originalVisibility = videoEl ? videoEl.style.visibility : "";
+
+            try {
+              if (videoEl) videoEl.style.visibility = "hidden";
+
+              const targetWidth = 1080;
+              const currentWidth = exportContainer.clientWidth || targetWidth;
+              const scaleRatio = targetWidth / currentWidth;
+
+              overlayBlob = await toBlob(exportContainer, {
+                pixelRatio: scaleRatio,
+                backgroundColor: "rgba(0,0,0,0)",
+              });
+
+              if (!overlayBlob) throw new Error("Canvas to overlay blob conversion failed");
+              if (overlayBlob.size > MAX_COMPOSITE_OVERLAY_BYTES) {
+                throw new Error("Story edits overlay is too large (max 700 KB). Please simplify drawings or stickers.");
+              }
+              if (finalFile.size + overlayBlob.size > MAX_COMPOSITE_TOTAL_BYTES) {
+                throw new Error("Combined video and story edits exceed the 4.2 MB upload limit.");
+              }
+            } finally {
+              if (videoEl) videoEl.style.visibility = originalVisibility;
+            }
+          }
+
+          const formData = new FormData();
+          formData.append("video", finalFile);
+          if (hasEdits && overlayBlob) {
+            formData.append("overlay", overlayBlob, "overlay.png");
+          }
+          formData.append(
+            "metadata",
+            JSON.stringify({
+              objectFit: mediaSettings.objectFit,
+              backgroundColor: mediaSettings.backgroundColor,
+              hasEdits,
+            })
+          );
+
           const uploadRes = await fetch("/api/video-composite", { method: "POST", body: formData });
-          
-          let uploadData;
+
+          let uploadData: { success?: boolean; url?: string; error?: string; deleteToken?: string } | null = null;
           try {
             uploadData = await uploadRes.json();
-          } catch (e) {
+          } catch {
             if (uploadRes.status === 413) {
               throw new Error("Video is too large to upload. Please choose a smaller video.");
             }
             throw new Error("Unable to post video Story. Please try again.");
           }
-          
-          if (!uploadRes.ok || !uploadData.success) {
-            throw new Error(uploadData.error || "Video composite failed");
+
+          if (!uploadRes.ok || !uploadData?.success || typeof uploadData.url !== "string" || !uploadData.url) {
+            throw new Error(uploadData?.error || "Video composite failed");
           }
 
-        console.warn("[Phase 5B.3.2] Video composite successful! URL:", uploadData.url);
-        
+          uploadedUrl = uploadData.url;
+          uploadedDeleteToken =
+            typeof uploadData.deleteToken === "string" ? uploadData.deleteToken : undefined;
+        }
+
         const audioPayload = selectedAudio ? {
           audioTrackId: selectedAudio.audioTrackId,
           audioStartTime: selectedAudio.audioStartTime,
@@ -232,20 +324,25 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
           originalVolume: 1.0,
         };
 
-        // Step 2: Create DB Record for video
-        const storyRes = await fetch("/api/stories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mediaUrl: uploadData.url,
-            type: "VIDEO",
-            ...audioPayload
-          })
-        });
+        // Step 2: Create DB Record for video (with orphan cleanup on failure)
+        try {
+          const storyRes = await fetch("/api/stories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mediaUrl: uploadedUrl,
+              type: "VIDEO",
+              ...audioPayload,
+            }),
+          });
 
-        const storyData = await storyRes.json();
-        if (!storyRes.ok || !storyData.success) {
-           throw new Error(storyData.error?.message || "Failed to save story");
+          const storyData = await storyRes.json().catch(() => null);
+          if (!storyRes.ok || !storyData?.success) {
+            throw new Error(storyData?.error?.message || "Failed to save story");
+          }
+        } catch (storyErr: unknown) {
+          await cleanupUploadedMedia(uploadedUrl, uploadedDeleteToken);
+          throw storyErr;
         }
       }
 
@@ -287,15 +384,7 @@ export function StoryEditor({ isOpen, onClose }: StoryEditorProps) {
         const storyData = await storyRes.json();
         if (!storyRes.ok || !storyData.success) {
           // Clean up the orphaned upload if DB fails using the secure token
-          try {
-            await fetch("/api/upload", {
-              method: "DELETE",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ url: uploadData.url, deleteToken: uploadData.deleteToken })
-            });
-          } catch (cleanupErr) {
-            console.error("Failed to clean up orphaned media", cleanupErr);
-          }
+          await cleanupUploadedMedia(uploadData.url, uploadData.deleteToken);
           throw new Error(storyData.error?.message || "Failed to save story");
         }
       }

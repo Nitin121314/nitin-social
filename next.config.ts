@@ -9,6 +9,10 @@ const nextConfig: NextConfig = {
       },
     ],
   },
+  serverExternalPackages: ["ffmpeg-static"],
+  outputFileTracingIncludes: {
+    "/api/video-composite": ["./node_modules/ffmpeg-static/**/*"],
+  },
 };
 
 export default nextConfig;
