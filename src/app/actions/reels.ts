@@ -3,10 +3,52 @@
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/server/db/prisma";
+import { del } from "@vercel/blob";
 import { getReels } from "@/server/queries/reels";
 import { canAccessAuthorContent } from "@/server/privacy";
 import { createNotification } from "@/server/notifications";
 import { revalidatePath } from "next/cache";
+
+const REEL_VIDEO_EXT_REGEX = /\.(mp4|mov|webm)$/i;
+const LOCAL_DEV_REEL_UPLOAD_REGEX =
+  /^\/uploads\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(mp4|mov|webm)$/;
+
+function getBlobToken(): string | undefined {
+  return process.env.NITIN_PUBLIC_READ_WRITE_TOKEN || process.env.BLOB_READ_WRITE_TOKEN;
+}
+
+function isTrustedBlobReelUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith(".public.blob.vercel-storage.com")) return false;
+    if (parsed.pathname.includes("..") || parsed.pathname.includes("\\")) return false;
+    if (parsed.search || parsed.hash) return false;
+    return REEL_VIDEO_EXT_REGEX.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedUserBlobReelUrl(value: string, userId: string): boolean {
+  if (!isTrustedBlobReelUrl(value)) return false;
+  try {
+    const pathname = new URL(value).pathname.replace(/^\/+/, "");
+    return pathname.startsWith(`reels/${userId}/`);
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedReelVideoUrl(value: string): boolean {
+  if (isTrustedBlobReelUrl(value)) return true;
+  if ((!getBlobToken() || process.env.NODE_ENV !== "production") && LOCAL_DEV_REEL_UPLOAD_REGEX.test(value)) {
+    return true;
+  }
+  return false;
+}
 
 export async function fetchReelsAction(page: number) {
   const session = await getServerSession(authOptions);
@@ -27,34 +69,53 @@ export async function createReelAction(videoUrl: string, caption: string) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new Error("Unauthorized");
 
-  if (!videoUrl) throw new Error("Video URL is required");
+  const cleanVideoUrl = typeof videoUrl === "string" ? videoUrl.trim() : "";
+  if (!cleanVideoUrl) throw new Error("Video URL is required");
+  if (!isAllowedReelVideoUrl(cleanVideoUrl)) {
+    throw new Error("Invalid Reel video URL.");
+  }
+
+  const cleanCaption = typeof caption === "string" ? caption : "";
 
   // Extract hashtags from caption
-  const hashtags = caption 
-    ? Array.from(new Set(caption.match(/#[a-zA-Z0-9_]+/g)?.map(tag => tag.slice(1).toLowerCase()) || []))
+  const hashtags = cleanCaption
+    ? Array.from(new Set(cleanCaption.match(/#[a-zA-Z0-9_]+/g)?.map(tag => tag.slice(1).toLowerCase()) || []))
     : [];
 
-  const reel = await db.reel.create({
-    data: {
-      userId: session.user.id,
-      videoUrl,
-      caption,
-      hashtags: hashtags.length > 0 ? {
-        create: hashtags.map(tag => ({
-          hashtag: {
-            connectOrCreate: {
-              where: { name: tag },
-              create: { name: tag }
+  try {
+    const reel = await db.reel.create({
+      data: {
+        userId: session.user.id,
+        videoUrl: cleanVideoUrl,
+        caption: cleanCaption,
+        hashtags: hashtags.length > 0 ? {
+          create: hashtags.map(tag => ({
+            hashtag: {
+              connectOrCreate: {
+                where: { name: tag },
+                create: { name: tag }
+              }
             }
-          }
-        }))
-      } : undefined
-    }
-  });
+          }))
+        } : undefined
+      }
+    });
 
-  revalidatePath("/reels");
-  revalidatePath(`/${session.user.username}`);
-  return { success: true, reelId: reel.id };
+    revalidatePath("/reels");
+    revalidatePath(`/${session.user.username}`);
+    return { success: true, reelId: reel.id };
+  } catch (error) {
+    const blobToken = getBlobToken();
+    if (blobToken && isTrustedUserBlobReelUrl(cleanVideoUrl, session.user.id)) {
+      const existingReel = await db.reel
+        .findFirst({ where: { videoUrl: cleanVideoUrl }, select: { id: true } })
+        .catch(() => ({ id: "skip" }));
+      if (!existingReel) {
+        await del(cleanVideoUrl, { token: blobToken }).catch(() => {});
+      }
+    }
+    throw error;
+  }
 }
 
 export async function toggleReelLikeAction(reelId: string) {
