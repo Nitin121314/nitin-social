@@ -8,6 +8,8 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { LanguageSelector } from "@/components/layout/LanguageSelector";
 import { useRouter } from "next/navigation";
 import { BrandIcon } from "@/components/ui/BrandIcon";
+import { CountryCodeSelector } from "@/components/auth/CountryCodeSelector";
+import { DEFAULT_COUNTRY, buildE164PhoneNumber, type Country } from "@/lib/countries";
 
 export default function SignupPage() {
   const { t } = useLanguage();
@@ -30,6 +32,8 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
 
   // Form State
+  const [selectedCountry, setSelectedCountry] = useState<Country>(DEFAULT_COUNTRY);
+  const [localPhone, setLocalPhone] = useState("");
   const [mobile, setMobile] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
@@ -96,20 +100,21 @@ export default function SignupPage() {
   // ─── Step 1: Request Mobile OTP ─────────────────────────────────────
   const handleRequestMobileOtp = async () => {
     setStepError("");
-    const clean = mobile.trim().replace(/\s/g, "");
-    const ok = /^(\+|00)?[1-9]\d{6,14}$/.test(clean);
-    if (!ok) {
-      setStepError("Please enter a valid mobile number including country code (e.g. +919876543210).");
+    const phoneResult = buildE164PhoneNumber(selectedCountry, localPhone);
+    if (!phoneResult.ok) {
+      setStepError(phoneResult.error);
       return;
     }
-    setMobile(clean);
+
+    const e164Phone = phoneResult.e164;
+    setMobile(e164Phone);
     setLoading(true);
 
     try {
       const res = await fetch("/api/auth/signup/request-mobile-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mobile: clean }),
+        body: JSON.stringify({ mobile: e164Phone }),
       });
       const data = await res.json();
 
@@ -469,8 +474,8 @@ export default function SignupPage() {
         <LanguageSelector />
       </div>
 
-      <div className="w-full max-w-md glass-panel rounded-3xl border border-white/10 shadow-3d overflow-hidden p-8 relative z-10 min-h-[420px] flex flex-col justify-center">
-        <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-600/5 z-0" />
+      <div className={`w-full max-w-md glass-panel rounded-3xl border border-white/10 shadow-3d p-8 relative z-10 min-h-[420px] flex flex-col justify-center ${step === 1 ? "overflow-visible" : "overflow-hidden"}`}>
+        <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-600/5 z-0 rounded-3xl pointer-events-none" />
 
         <div className="relative z-10 w-full">
           {/* Brand Logo at the top of the signup container */}
@@ -483,18 +488,32 @@ export default function SignupPage() {
             <div className="space-y-6 text-center animate-in fade-in slide-in-from-bottom-4">
               <h2 className="text-2xl font-bold text-white">{t("what_is_mobile")}</h2>
               <div className="space-y-4 pt-2 text-left">
-                <Input
-                  type="tel"
-                  placeholder="+91 98765 43210"
-                  value={mobile}
-                  onChange={(e) => {
-                    setMobile(e.target.value);
-                    setStepError("");
-                  }}
-                  className="bg-black/20 border-white/10 text-white placeholder:text-white/40 focus:border-white/30 h-12 rounded-xl"
-                />
-                <p className="text-xs text-white/40 px-1">
-                  Include your country code (e.g. +1, +91, +44). Only digits are accepted — no spaces or symbols.
+                <div className="flex items-center gap-2">
+                  <CountryCodeSelector
+                    value={selectedCountry}
+                    onChange={(country) => {
+                      setSelectedCountry(country);
+                      setStepError("");
+                    }}
+                    disabled={loading}
+                  />
+                  <Input
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel-national"
+                    placeholder={selectedCountry.iso2 === "IN" ? "98765 43210" : "Local mobile number"}
+                    value={localPhone}
+                    onChange={(e) => {
+                      setLocalPhone(e.target.value);
+                      setStepError("");
+                    }}
+                    disabled={loading}
+                    aria-label="Local mobile number"
+                    className="bg-black/20 border-white/10 text-white placeholder:text-white/40 focus:border-white/30 h-12 rounded-xl flex-1"
+                  />
+                </div>
+                <p className="text-xs text-white/45 px-1">
+                  {selectedCountry.flag} {selectedCountry.name} ({selectedCountry.dialCode}) selected. Enter only your local number without the country code.
                 </p>
 
                 {stepError && (
@@ -505,7 +524,7 @@ export default function SignupPage() {
 
                 <Button
                   onClick={handleRequestMobileOtp}
-                  disabled={!mobile || loading}
+                  disabled={!localPhone.trim() || loading}
                   className="w-full h-12 bg-white text-black hover:bg-zinc-200 rounded-xl font-bold transition-all active:scale-95 shadow-[0_0_15px_rgba(255,255,255,0.2)]"
                 >
                   {loading ? "Sending code..." : t("next")}
