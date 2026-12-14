@@ -1,10 +1,62 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { useSession } from "next-auth/react";
+import { upload } from "@vercel/blob/client";
 import { Button } from "@/components/ui/button";
 import { Send, Smile, Paperclip, Mic, Image as ImageIcon, X, Play, Pause, Square, Sticker, Gift, Search } from "lucide-react";
 import { toast } from "sonner";
 import EmojiPicker, { Theme } from "emoji-picker-react";
+
+const MAX_MESSAGE_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_LOCAL_FALLBACK_BYTES = 4.5 * 1024 * 1024; // Matches /api/upload server cap
+
+const ALLOWED_IMAGE_TYPES: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/avif": "avif",
+};
+
+const ALLOWED_VIDEO_TYPES: Record<string, string> = {
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+};
+
+const ALLOWED_AUDIO_TYPES: Record<string, string> = {
+  "audio/webm": "webm",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+  "audio/aac": "aac",
+};
+
+function createClientUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function readJsonSafe<T>(res: Response): Promise<T | null> {
+  const contentType = res.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    return null;
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
 
 interface MessageComposerProps {
   onSend: (content: string | null, mediaUrl?: string | null, mediaType?: string | null, replyToId?: string | null) => Promise<void>;
@@ -13,8 +65,10 @@ interface MessageComposerProps {
 }
 
 export default function MessageComposer({ onSend, replyingTo, onCancelReply }: MessageComposerProps) {
+  const { data: session, status: sessionStatus } = useSession();
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   
   // Popovers
   const [showEmoji, setShowEmoji] = useState(false);
@@ -101,24 +155,47 @@ export default function MessageComposer({ onSend, replyingTo, onCancelReply }: M
     return () => clearTimeout(delay);
   }, [giphyQuery, showGiphy]);
 
+  useEffect(() => {
+    const currentUrl = previewUrl;
+    return () => {
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+    };
+  }, [previewUrl]);
+
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error("File is too large (max 10MB)");
+    const mimeType = file.type.split(";")[0].trim().toLowerCase();
+    const isImage = Boolean(ALLOWED_IMAGE_TYPES[mimeType]);
+    const isVideo = Boolean(ALLOWED_VIDEO_TYPES[mimeType]);
+
+    if (!isImage && !isVideo) {
+      toast.error("Unsupported file format. Use JPEG, PNG, WebP, GIF, AVIF, MP4, MOV, or WebM.");
+      e.target.value = "";
       return;
     }
 
-    const type = file.type.startsWith("video") ? "video" : "image";
-    setFileType(type);
+    if (file.size === 0) {
+      toast.error("Selected file is empty.");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_MESSAGE_MEDIA_BYTES) {
+      toast.error("File is too large (max 10MB).");
+      e.target.value = "";
+      return;
+    }
+
+    setFileType(isVideo ? "video" : "image");
     setSelectedFile(file);
     setPreviewUrl(URL.createObjectURL(file));
   };
 
   const clearMedia = () => {
+    if (sending) return;
     setSelectedFile(null);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setFileType(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -132,9 +209,11 @@ export default function MessageComposer({ onSend, replyingTo, onCancelReply }: M
 
       recorder.ondataavailable = (e) => chunks.push(e.data);
       recorder.onstop = () => {
-        // Most browsers record in webm or ogg
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        const rawMime = (recorder.mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
+        const normalizedMime = ALLOWED_AUDIO_TYPES[rawMime] ? rawMime : "audio/webm";
+        const blob = new Blob(chunks, { type: normalizedMime });
         setRecordedAudioBlob(blob);
+        setRecordedMimeType(normalizedMime);
         setRecordedAudioUrl(URL.createObjectURL(blob));
       };
 
@@ -196,58 +275,196 @@ export default function MessageComposer({ onSend, replyingTo, onCancelReply }: M
     }
   };
 
+  const uploadMessageMedia = async (
+    body: File | Blob,
+    mimeType: string,
+    ext: string,
+    userId: string,
+    fallbackFilename?: string
+  ): Promise<{
+    url: string;
+    uploadedViaDirectBlob: boolean;
+    fallbackDeleteToken?: string;
+  }> => {
+    const pathname = `messages/${userId}/${createClientUuid()}.${ext}`;
+
+    try {
+      const blob = await upload(pathname, body, {
+        access: "public",
+        handleUploadUrl: "/api/messages/upload",
+        multipart: true,
+        contentType: mimeType,
+        clientPayload: JSON.stringify({ contentType: mimeType, size: body.size }),
+        onUploadProgress: ({ percentage }) => {
+          setUploadProgress(Math.min(100, Math.round(percentage)));
+        },
+      });
+      return { url: blob.url, uploadedViaDirectBlob: true };
+    } catch {
+      setUploadProgress(null);
+
+      const capabilityRes = await fetch("/api/messages/upload", { method: "GET" }).catch(() => null);
+      if (capabilityRes?.status === 401) {
+        throw new Error("Please sign in again to upload media.");
+      }
+
+      const capabilityData = capabilityRes
+        ? await readJsonSafe<{ directUploadAvailable?: boolean }>(capabilityRes)
+        : null;
+
+      const blobUnavailableLocally =
+        capabilityRes?.status === 503 || capabilityData?.directUploadAvailable === false;
+
+      if (!blobUnavailableLocally) {
+        throw new Error("Failed to upload media. Please try again.");
+      }
+
+      if (body.size > MAX_LOCAL_FALLBACK_BYTES) {
+        throw new Error(
+          "Direct Blob upload is unavailable locally for files larger than 4.5MB."
+        );
+      }
+
+      const formData = new FormData();
+      if (fallbackFilename) {
+        formData.append("file", body, fallbackFilename);
+      } else {
+        formData.append("file", body);
+      }
+
+      const res = await fetch("/api/upload", { method: "POST", body: formData });
+      const data = await readJsonSafe<{
+        success?: boolean;
+        url?: string;
+        deleteToken?: string;
+        error?: string;
+      }>(res);
+
+      if (!res.ok || !data?.success || typeof data.url !== "string" || !data.url) {
+        if (res.status === 413) {
+          throw new Error("File exceeds the 4.5MB server upload limit.");
+        }
+        throw new Error(data?.error || "Upload failed. Please try again.");
+      }
+
+      return {
+        url: data.url,
+        uploadedViaDirectBlob: false,
+        fallbackDeleteToken:
+          typeof data.deleteToken === "string" ? data.deleteToken : undefined,
+      };
+    }
+  };
+
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if ((!input.trim() && !selectedFile && !recordedAudioBlob) || sending) return;
 
+    const hasMediaToUpload = Boolean(selectedFile || recordedAudioBlob);
+    if (hasMediaToUpload) {
+      if (sessionStatus === "loading") {
+        toast.error("Verifying your session. Please try again.");
+        return;
+      }
+      if (!session?.user?.id) {
+        toast.error("Please sign in to send media.");
+        return;
+      }
+    }
+
     setSending(true);
+    setUploadProgress(hasMediaToUpload ? 0 : null);
+
+    let uploadedViaDirectBlob = false;
+    let fallbackDeleteToken: string | undefined;
+    let finalMediaUrl: string | null = null;
+    let finalMediaType: string | null = null;
 
     try {
-      let finalMediaUrl = null;
-      let finalMediaType = null;
+      if (selectedFile && session?.user?.id) {
+        const mimeType = selectedFile.type.split(";")[0].trim().toLowerCase();
+        const ext = ALLOWED_IMAGE_TYPES[mimeType] || ALLOWED_VIDEO_TYPES[mimeType];
+        if (!ext) {
+          throw new Error("Unsupported file format. Use JPEG, PNG, WebP, GIF, AVIF, MP4, MOV, or WebM.");
+        }
+        if (selectedFile.size === 0 || selectedFile.size > MAX_MESSAGE_MEDIA_BYTES) {
+          throw new Error("File must be between 1 byte and 10MB.");
+        }
 
-      if (selectedFile) {
-        // Upload image/video to /api/upload
-        const formData = new FormData();
-        formData.append("file", selectedFile);
-        const res = await fetch("/api/upload", { method: "POST", body: formData });
-        if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.error || "Upload failed");
+        const result = await uploadMessageMedia(
+          selectedFile,
+          mimeType,
+          ext,
+          session.user.id
+        );
+        finalMediaUrl = result.url;
+        uploadedViaDirectBlob = result.uploadedViaDirectBlob;
+        fallbackDeleteToken = result.fallbackDeleteToken;
+        finalMediaType = ALLOWED_VIDEO_TYPES[mimeType] ? "video" : "image";
+      } else if (recordedAudioBlob && session?.user?.id) {
+        const rawAudioMime = (recordedMimeType || recordedAudioBlob.type || "audio/webm")
+          .split(";")[0]
+          .trim()
+          .toLowerCase();
+        const ext = ALLOWED_AUDIO_TYPES[rawAudioMime];
+        if (!ext) {
+          throw new Error("Unsupported voice recording format.");
         }
-        const data = await res.json();
-        finalMediaUrl = data.url;
-        finalMediaType = data.type === "VIDEO" ? "video" : "image";
-      } else if (recordedAudioBlob) {
-        // Upload audio
-        const formData = new FormData();
-        let ext = "webm";
-        if (recordedMimeType.includes("mp4")) ext = "mp4";
-        else if (recordedMimeType.includes("mpeg")) ext = "mp3";
-        else if (recordedMimeType.includes("ogg")) ext = "ogg";
-        else if (recordedMimeType.includes("wav")) ext = "wav";
-        
-        formData.append("file", recordedAudioBlob, `voice_message.${ext}`);
-        const res = await fetch("/api/upload", { method: "POST", body: formData });
-        if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.error || "Voice message upload failed. Please try again.");
+        if (recordedAudioBlob.size === 0 || recordedAudioBlob.size > MAX_MESSAGE_MEDIA_BYTES) {
+          throw new Error("Voice recording must be between 1 byte and 10MB.");
         }
-        const data = await res.json();
-        finalMediaUrl = data.url;
+
+        const result = await uploadMessageMedia(
+          recordedAudioBlob,
+          rawAudioMime,
+          ext,
+          session.user.id,
+          `voice_message.${ext}`
+        );
+        finalMediaUrl = result.url;
+        uploadedViaDirectBlob = result.uploadedViaDirectBlob;
+        fallbackDeleteToken = result.fallbackDeleteToken;
         finalMediaType = "audio";
       }
 
-      await onSend(input.trim() || null, finalMediaUrl, finalMediaType, replyingTo?.id);
-      
+      if (hasMediaToUpload) {
+        setUploadProgress(100);
+      }
+
+      try {
+        await onSend(input.trim() || null, finalMediaUrl, finalMediaType, replyingTo?.id);
+      } catch (sendErr) {
+        if (finalMediaUrl) {
+          if (uploadedViaDirectBlob) {
+            await fetch("/api/messages/upload", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: finalMediaUrl }),
+            }).catch(() => {});
+          } else if (fallbackDeleteToken) {
+            await fetch("/api/upload", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: finalMediaUrl, deleteToken: fallbackDeleteToken }),
+            }).catch(() => {});
+          }
+        }
+        throw sendErr;
+      }
+
       setInput("");
-      clearMedia();
+      setSelectedFile(null);
+      setPreviewUrl(null);
+      setFileType(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       clearAudio();
       onCancelReply();
-    } catch (error: any) {
-      toast.error(error.message || "Failed to send");
+    } catch (error: unknown) {
+      const message = error instanceof Error && error.message ? error.message : "Failed to send";
+      toast.error(message);
     } finally {
       setSending(false);
+      setUploadProgress(null);
     }
   };
 
@@ -429,8 +646,29 @@ export default function MessageComposer({ onSend, replyingTo, onCancelReply }: M
         )}
       </div>
 
+      {/* Upload Progress */}
+      {sending && uploadProgress !== null && (
+        <div className="px-4 pt-2 pb-1 space-y-1">
+          <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full bg-blue-500 transition-all duration-200"
+              style={{ width: `${uploadProgress}%` }}
+            />
+          </div>
+          <p className="text-[11px] text-white/55">
+            {uploadProgress < 100 ? `Uploading media (${uploadProgress}%)...` : "Sending message..."}
+          </p>
+        </div>
+      )}
+
       <form onSubmit={handleSend} className="flex gap-2 items-end p-3">
-        <input type="file" ref={fileInputRef} className="hidden" accept="image/*,video/*" onChange={handleFileSelect} />
+        <input
+          type="file"
+          ref={fileInputRef}
+          className="hidden"
+          accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/quicktime,video/webm"
+          onChange={handleFileSelect}
+        />
         
         {!recordedAudioUrl && !isRecording && (
           <div className="flex items-center gap-1 pb-1 px-1 shrink-0">
