@@ -7,6 +7,51 @@ import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
 import { v4 as uuidv4 } from "uuid";
 import { existsSync } from "fs";
+import { put, del } from "@vercel/blob";
+
+const MAX_SIGNUP_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB limit matching existing signup validation
+const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif|avif)$/i;
+const LOCAL_DEV_UPLOAD_REGEX =
+  /^\/uploads\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(jpe?g|png|webp|gif|avif)$/;
+
+const ALLOWED_SIGNUP_IMAGE_TYPES: Record<string, { ext: string; contentType: string }> = {
+  jpeg: { ext: "jpg", contentType: "image/jpeg" },
+  jpg: { ext: "jpg", contentType: "image/jpeg" },
+  png: { ext: "png", contentType: "image/png" },
+  webp: { ext: "webp", contentType: "image/webp" },
+  gif: { ext: "gif", contentType: "image/gif" },
+  avif: { ext: "avif", contentType: "image/avif" },
+};
+
+function getBlobToken(): string | undefined {
+  return process.env.NITIN_PUBLIC_READ_WRITE_TOKEN || process.env.BLOB_READ_WRITE_TOKEN;
+}
+
+function isTrustedBlobImageUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith(".public.blob.vercel-storage.com")) return false;
+    if (parsed.pathname.includes("..") || parsed.pathname.includes("\\")) return false;
+    if (parsed.search || parsed.hash) return false;
+    return IMAGE_EXT_REGEX.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedExistingImageUrl(value: string): boolean {
+  if (isTrustedBlobImageUrl(value)) return true;
+  if (
+    (!getBlobToken() || process.env.NODE_ENV !== "production") &&
+    LOCAL_DEV_UPLOAD_REGEX.test(value)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export interface CompleteSignupResult {
   success: boolean;
@@ -25,40 +70,87 @@ export interface CompleteSignupResult {
 }
 
 /**
- * Safely processes and saves a base64 profile image if provided.
+ * Safely validates and persists a signup profile image to Vercel Blob (production)
+ * or local public/uploads (local development fallback when no Blob token exists).
+ * Returns the persisted URL along with any newly created Blob URL for orphan cleanup.
  */
-export async function processProfileImage(imageDataUrl: string | null): Promise<string | null> {
-  if (!imageDataUrl || typeof imageDataUrl !== "string") return null;
-
-  // If already an uploaded URL or web link, return as-is
-  if (imageDataUrl.startsWith("/uploads/") || imageDataUrl.startsWith("http://") || imageDataUrl.startsWith("https://")) {
-    return imageDataUrl;
+async function processProfileImageWithTracking(
+  imageDataUrl: string | null
+): Promise<{ url: string | null; createdBlobUrl: string | null }> {
+  if (!imageDataUrl || typeof imageDataUrl !== "string") {
+    return { url: null, createdBlobUrl: null };
   }
 
-  // Handle base64 data URLs
-  if (imageDataUrl.startsWith("data:image/")) {
+  const trimmed = imageDataUrl.trim();
+  if (!trimmed) {
+    return { url: null, createdBlobUrl: null };
+  }
+
+  // Only allow already-trusted Blob URLs or local dev /uploads UUID paths (no arbitrary external URLs)
+  if (trimmed.startsWith("/uploads/") || trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return {
+      url: isAllowedExistingImageUrl(trimmed) ? trimmed : null,
+      createdBlobUrl: null,
+    };
+  }
+
+  // Handle base64 data URLs with strict MIME allowlist and size validation
+  if (trimmed.startsWith("data:image/")) {
     try {
-      const matches = imageDataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
-      if (matches && matches[2]) {
-        const ext = matches[1] === "jpeg" ? "jpg" : matches[1];
-        const buffer = Buffer.from(matches[2], "base64");
-        // Enforce maximum 10 MB limit
-        if (buffer.length <= 10 * 1024 * 1024) {
-          const uploadsDir = join(process.cwd(), "public", "uploads");
-          if (!existsSync(uploadsDir)) {
-            await mkdir(uploadsDir, { recursive: true });
-          }
-          const filename = `${uuidv4()}.${ext}`;
-          await writeFile(join(uploadsDir, filename), buffer);
-          return `/uploads/${filename}`;
-        }
+      const matches = trimmed.match(/^data:image\/([a-zA-Z0-9]+);base64,([A-Za-z0-9+/=]+)$/);
+      if (!matches || !matches[1] || !matches[2]) {
+        return { url: null, createdBlobUrl: null };
       }
-    } catch (err) {
-      console.error("[Profile Image Save Error - Non-fatal]:", err);
+
+      const imageSpec = ALLOWED_SIGNUP_IMAGE_TYPES[matches[1].toLowerCase()];
+      if (!imageSpec) {
+        return { url: null, createdBlobUrl: null };
+      }
+
+      const buffer = Buffer.from(matches[2], "base64");
+      if (buffer.length === 0 || buffer.length > MAX_SIGNUP_IMAGE_BYTES) {
+        return { url: null, createdBlobUrl: null };
+      }
+
+      const filename = `${uuidv4()}.${imageSpec.ext}`;
+      const blobToken = getBlobToken();
+
+      if (blobToken) {
+        const blobPathname = `avatars/signup/${filename}`;
+        const blob = await put(blobPathname, buffer, {
+          access: "public",
+          addRandomSuffix: false,
+          contentType: imageSpec.contentType,
+          token: blobToken,
+        });
+        return { url: blob.url, createdBlobUrl: blob.url };
+      }
+
+      // Local development fallback ONLY when Blob storage is not configured
+      if (process.env.NODE_ENV !== "production") {
+        const uploadsDir = join(process.cwd(), "public", "uploads");
+        if (!existsSync(uploadsDir)) {
+          await mkdir(uploadsDir, { recursive: true });
+        }
+        await writeFile(join(uploadsDir, filename), buffer);
+        return { url: `/uploads/${filename}`, createdBlobUrl: null };
+      }
+
+      console.error("[Profile Image Save Error - Non-fatal] Vercel Blob token is not configured in production.");
+    } catch {
+      console.error("[Profile Image Save Error - Non-fatal] Failed to persist signup avatar.");
     }
   }
 
-  return null;
+  return { url: null, createdBlobUrl: null };
+}
+
+/**
+ * Safely processes and saves a base64 profile image if provided.
+ */
+export async function processProfileImage(imageDataUrl: string | null): Promise<string | null> {
+  const { url } = await processProfileImageWithTracking(imageDataUrl);
+  return url;
 }
 
 /**
@@ -171,7 +263,9 @@ export async function completeSignup(
   }
 
   // 6. Process image if saved as data URL or passed in complete
-  const finalImageUrl = await processProfileImage(imageDataUrl || pending.image);
+  const { url: finalImageUrl, createdBlobUrl } = await processProfileImageWithTracking(
+    imageDataUrl || pending.image
+  );
 
   // 7. Atomic Transaction: Create User + Profile + Settings, Delete PendingSignup
   try {
@@ -225,10 +319,23 @@ export async function completeSignup(
       user: createdUser,
       status: 201,
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
+    // Best-effort cleanup ONLY of the exact Blob uploaded during this failed signup attempt
+    const blobToken = getBlobToken();
+    if (createdBlobUrl && blobToken) {
+      await del(createdBlobUrl, { token: blobToken }).catch(() => {
+        console.error("[Signup Avatar Cleanup Error] Failed to delete orphaned signup Blob.");
+      });
+    }
+
     // 8. Critical Concurrency Protection: Handle P2002 Unique Constraint Race Conditions
-    if (error?.code === "P2002") {
-      const target = error.meta?.target;
+    const prismaError =
+      error && typeof error === "object"
+        ? (error as { code?: unknown; meta?: { target?: unknown } })
+        : null;
+
+    if (prismaError?.code === "P2002") {
+      const target = prismaError.meta?.target;
       const targetStr = Array.isArray(target) ? target.join(",") : String(target || "");
 
       let field = "account";
