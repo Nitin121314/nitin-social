@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
-import { generateRandom6DigitOtp, sendTwilioSignupVerification } from "@/lib/otp-service";
+import {
+  generateRandom6DigitOtp,
+  sendMessageCentralVerification,
+  formatMessageCentralVerificationHash,
+} from "@/lib/otp-service";
 import { sendEmailVerificationOtp } from "@/lib/email-service";
 import { checkRateLimit, hashIdentifier, getClientIp } from "@/lib/rate-limit";
 import { isDevOtpMode } from "@/lib/env";
@@ -105,45 +109,50 @@ export async function POST(req: Request) {
       }
     }
 
-    // 7. Generate fresh 6-digit OTP and replace previous hash
-    // The previous OTP hash is completely overwritten, invalidating previous codes immediately
-    const otp = generateRandom6DigitOtp();
-    const newHash = await bcrypt.hash(otp, 10);
-    const now = new Date();
-
+    // 7. Generate/dispatch OTP FIRST and only update PendingSignup after successful send
     if (channel === "mobile") {
-      let mobileHashToStore: string;
       if (isDevOtpMode()) {
-        mobileHashToStore = newHash;
-      } else {
-        mobileHashToStore = "TWILIO_VERIFY";
-      }
+        const otp = generateRandom6DigitOtp();
+        const newHash = await bcrypt.hash(otp, 10);
 
-      await db.pendingSignup.update({
-        where: { id: pendingRecord.id },
-        data: {
-          mobileOtpHash: mobileHashToStore,
-          mobileVerified: false,
-          otpSentAt: now,
-          attempts: 0, // Reset attempt counter for new OTP
-        },
-      });
+        await db.pendingSignup.update({
+          where: { id: pendingRecord.id },
+          data: {
+            mobileOtpHash: newHash,
+            mobileVerified: false,
+            otpSentAt: new Date(),
+            attempts: 0, // Reset attempt counter for new OTP
+          },
+        });
 
-      if (isDevOtpMode()) {
         console.log(`[DEV OTP] Resent Mobile Signup OTP for ${pendingRecord.mobileNumber}: ${otp}`);
       } else {
+        let verificationId: string;
         try {
-          await sendTwilioSignupVerification(pendingRecord.mobileNumber);
-        } catch (twilioErr: unknown) {
-          const errorMessage = twilioErr instanceof Error ? twilioErr.message : "Failed to trigger SMS resend";
-          console.error("[Twilio Resend Error]:", errorMessage);
+          verificationId = await sendMessageCentralVerification(pendingRecord.mobileNumber, 6);
+        } catch (mcErr: unknown) {
+          const errorMessage = mcErr instanceof Error ? mcErr.message : "Failed to trigger SMS resend";
+          console.error("[MessageCentral Resend Error]:", errorMessage);
           return NextResponse.json(
             { success: false, error: "Failed to resend SMS. Please try again later." },
             { status: 500 }
           );
         }
+
+        await db.pendingSignup.update({
+          where: { id: pendingRecord.id },
+          data: {
+            mobileOtpHash: formatMessageCentralVerificationHash(verificationId),
+            mobileVerified: false,
+            otpSentAt: new Date(),
+            attempts: 0, // Reset attempt counter for new OTP
+          },
+        });
       }
     } else {
+      const otp = generateRandom6DigitOtp();
+      const newHash = await bcrypt.hash(otp, 10);
+
       try {
         await sendEmailVerificationOtp(pendingRecord.email!, otp);
       } catch (emailErr: unknown) {

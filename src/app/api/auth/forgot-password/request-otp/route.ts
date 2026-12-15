@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
-import { normalizeToE164, sendTwilioVerification, generateRandom4DigitOtp } from "@/lib/otp-service";
+import {
+  normalizeToE164,
+  sendMessageCentralVerification,
+  formatMessageCentralVerificationHash,
+  generateRandom4DigitOtp,
+} from "@/lib/otp-service";
 import { sendPasswordResetOtpEmail } from "@/lib/email-service";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isDevOtpMode } from "@/lib/env";
@@ -136,21 +141,26 @@ export async function POST(request: Request) {
       // 4. Output ONLY the OTP to the server terminal for local developer testing
       console.log(`[DEV OTP] Forgot Password OTP generated for development testing: ${devOtp}`);
     } else {
-      // PRODUCTION / TWILIO VERIFY MODE:
+      // PRODUCTION / MESSAGECENTRAL VERIFYNOW MODE:
       const e164Phone = normalizeToE164(user.mobileNumber!);
 
+      let verificationId: string;
       try {
-        await sendTwilioVerification(e164Phone);
+        verificationId = await sendMessageCentralVerification(e164Phone, 4);
       } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : "Failed to trigger verification";
-        console.error("[Twilio Verify Error]:", errorMessage);
+        console.error("[MessageCentral Verify Error]:", errorMessage);
         return NextResponse.json(
           { error: "Failed to send verification SMS. Please check your service configuration." },
           { status: 500 }
         );
       }
 
-      await persistPasswordResetSession(user.id, "TWILIO_VERIFY", expiresAt);
+      await persistPasswordResetSession(
+        user.id,
+        formatMessageCentralVerificationHash(verificationId),
+        expiresAt
+      );
     }
 
     return genericResponse;

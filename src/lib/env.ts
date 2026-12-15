@@ -17,7 +17,11 @@ const envSchema = z.object({
   // Development OTP Mode (Only active when NODE_ENV !== "production")
   DEV_OTP_MODE: z.string().optional(),
 
-  // Twilio Verify API v2 (Required when not using DEV_OTP_MODE)
+  // MessageCentral VerifyNow (Required in production when not using DEV_OTP_MODE)
+  MESSAGE_CENTRAL_AUTH_TOKEN: z.string().optional(),
+  MESSAGE_CENTRAL_CUSTOMER_ID: z.string().optional(),
+
+  // Legacy Twilio Verify variables (Optional/unused after MessageCentral migration)
   TWILIO_ACCOUNT_SID: z.string().optional(),
   TWILIO_AUTH_TOKEN: z.string().optional(),
   TWILIO_VERIFY_SERVICE_SID: z.string().optional(),

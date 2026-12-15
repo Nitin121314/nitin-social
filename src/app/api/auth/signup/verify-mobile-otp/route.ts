@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
-import { checkTwilioSignupVerification, normalizeToE164 } from "@/lib/otp-service";
+import {
+  checkMessageCentralVerification,
+  extractMessageCentralVerificationId,
+  isExternalOtpHash,
+  normalizeToE164,
+} from "@/lib/otp-service";
 import { isDevOtpMode } from "@/lib/env";
 
 export async function POST(req: Request) {
@@ -90,21 +95,22 @@ export async function POST(req: Request) {
 
     // 7. Verify the OTP
     let isApproved = false;
+    const mcVerificationId = extractMessageCentralVerificationId(pendingRecord.mobileOtpHash);
 
     if (isDevOtpMode()) {
-      isApproved = await bcrypt.compare(cleanOtp, pendingRecord.mobileOtpHash);
-    } else {
-      if (pendingRecord.mobileOtpHash === "TWILIO_VERIFY") {
-        try {
-          const status = await checkTwilioSignupVerification(pendingRecord.mobileNumber, cleanOtp);
-          isApproved = status === "approved";
-        } catch (twilioErr: any) {
-          console.error("[Twilio Verify Check Error]:", twilioErr?.message || "Verification check failed");
-          isApproved = false;
-        }
-      } else {
+      if (!isExternalOtpHash(pendingRecord.mobileOtpHash)) {
         isApproved = await bcrypt.compare(cleanOtp, pendingRecord.mobileOtpHash);
       }
+    } else if (mcVerificationId) {
+      try {
+        isApproved = await checkMessageCentralVerification(mcVerificationId, cleanOtp);
+      } catch (mcErr: unknown) {
+        const errorMessage = mcErr instanceof Error ? mcErr.message : "Verification check failed";
+        console.error("[MessageCentral Verify Check Error]:", errorMessage);
+        isApproved = false;
+      }
+    } else if (!isExternalOtpHash(pendingRecord.mobileOtpHash)) {
+      isApproved = await bcrypt.compare(cleanOtp, pendingRecord.mobileOtpHash);
     }
 
     if (!isApproved) {

@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
-import { normalizeToE164, generateRandom6DigitOtp, sendTwilioSignupVerification } from "@/lib/otp-service";
+import {
+  normalizeToE164,
+  generateRandom6DigitOtp,
+  sendMessageCentralVerification,
+  formatMessageCentralVerificationHash,
+} from "@/lib/otp-service";
 import { checkRateLimit, hashIdentifier, getClientIp } from "@/lib/rate-limit";
 import { isDevOtpMode } from "@/lib/env";
 
@@ -139,7 +144,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // 6. Generate OTP and store ONLY its hash
+    // 6. Generate/Dispatch OTP FIRST before persisting PendingSignup
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 30 * 60 * 1000); // 30-minute session expiration
     const hashedPassword = password
@@ -156,10 +161,20 @@ export async function POST(req: Request) {
       devOtp = generateRandom6DigitOtp();
       mobileOtpHash = await bcrypt.hash(devOtp, 10);
     } else {
-      mobileOtpHash = "TWILIO_VERIFY";
+      try {
+        const verificationId = await sendMessageCentralVerification(e164Phone, 6);
+        mobileOtpHash = formatMessageCentralVerificationHash(verificationId);
+      } catch (smsError: unknown) {
+        const errorMessage = smsError instanceof Error ? smsError.message : "Failed to trigger SMS";
+        console.error("[MessageCentral Verify Dispatch Error]:", errorMessage);
+        return NextResponse.json(
+          { success: false, error: "Failed to send verification SMS. Please check your number or try again later." },
+          { status: 500 }
+        );
+      }
     }
 
-    // 7. Upsert PendingSignup record
+    // 7. Upsert PendingSignup record ONLY after successful OTP preparation/dispatch
     const pendingRecord = await db.pendingSignup.upsert({
       where: { mobileNumber: e164Phone },
       update: {
@@ -193,19 +208,8 @@ export async function POST(req: Request) {
       },
     });
 
-    // 8. Dispatch OTP
     if (isDevOtpMode() && devOtp) {
       console.log(`[DEV OTP] Mobile Signup OTP for ${e164Phone}: ${devOtp}`);
-    } else {
-      try {
-        await sendTwilioSignupVerification(e164Phone);
-      } catch (smsError: any) {
-        console.error("[Twilio Verify Dispatch Error]:", smsError?.message || "Failed to trigger SMS");
-        return NextResponse.json(
-          { success: false, error: "Failed to send verification SMS. Please check your number or try again later." },
-          { status: 500 }
-        );
-      }
     }
 
     return NextResponse.json({

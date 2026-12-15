@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { db } from "@/server/db/prisma";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
-import { normalizeToE164, checkTwilioVerification } from "@/lib/otp-service";
+import {
+  checkMessageCentralVerification,
+  extractMessageCentralVerificationId,
+  isExternalOtpHash,
+} from "@/lib/otp-service";
 import { isDevOtpMode } from "@/lib/env";
 
 export async function POST(request: Request) {
@@ -95,23 +99,24 @@ export async function POST(request: Request) {
     }
 
     let isApproved = false;
+    const mcVerificationId = extractMessageCentralVerificationId(resetSession.otpHash);
 
-    if (resetSession.otpHash !== "TWILIO_VERIFY") {
+    if (mcVerificationId) {
+      if (!isDevOtpMode() && user.mobileNumber) {
+        // PRODUCTION / MESSAGECENTRAL VERIFYNOW MODE: Verify via VerifyNow v3
+        try {
+          isApproved = await checkMessageCentralVerification(mcVerificationId, otp);
+        } catch (error: unknown) {
+          console.error(
+            "[MessageCentral Verify Check Error]:",
+            error instanceof Error ? error.message : "Verification check failed"
+          );
+          isApproved = false;
+        }
+      }
+    } else if (!isExternalOtpHash(resetSession.otpHash)) {
       // Email OTP (dev/production) and Dev SMS OTP: verify hashed OTP via bcrypt
       isApproved = await bcrypt.compare(otp, resetSession.otpHash);
-    } else if (!isDevOtpMode() && user.mobileNumber) {
-      // PRODUCTION / TWILIO VERIFY MODE: Verify via Twilio Verify API v2
-      const e164Phone = normalizeToE164(user.mobileNumber);
-      try {
-        const verifyStatus = await checkTwilioVerification(e164Phone, otp);
-        isApproved = verifyStatus === "approved";
-      } catch (error: unknown) {
-        console.error(
-          "[Twilio Verify Check Error]:",
-          error instanceof Error ? error.message : "Verification check failed"
-        );
-        isApproved = false;
-      }
     }
 
     if (!isApproved) {
