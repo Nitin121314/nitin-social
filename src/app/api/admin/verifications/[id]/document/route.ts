@@ -64,6 +64,16 @@ export async function GET(
       doc.fileData.authTag
     );
 
+    // Record immutable audit trail entry for admin document inspection (never log file contents/secrets)
+    await prisma.verificationAuditLog.create({
+      data: {
+        applicationId,
+        actorId: session.user.id,
+        action: "DOCUMENT_VIEWED",
+        note: `Admin inspected verification document (${doc.documentType}, id: ${doc.id}).`,
+      },
+    });
+
     // Stream the decrypted file directly with strict privacy headers
     const safeFilename = doc.originalName.replace(/[^\w.-]/g, "_") || "document";
     const encodedFilename = encodeURIComponent(doc.originalName);

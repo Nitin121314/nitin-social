@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Search, BadgeCheck } from "lucide-react";
+import { Search } from "lucide-react";
+import { VerificationBadge } from "@/components/ui/VerificationBadge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { formatDistanceToNowStrict } from "date-fns";
 import { parseCallEvent } from "./MessageBubble";
@@ -14,6 +15,7 @@ interface SidebarUser {
   image?: string | null;
   profile?: {
     isVerified?: boolean | null;
+    verificationTier?: string | null;
   } | null;
 }
 
@@ -124,9 +126,11 @@ export default function ConversationsSidebar({
                     <span className={`font-semibold text-sm truncate ${isUnread || isSelected ? "text-white" : "text-white/90"}`}>
                       {user.name ?? user.username}
                     </span>
-                    {user.profile?.isVerified && (
-                      <BadgeCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    )}
+                    <VerificationBadge
+                      isVerified={user.profile?.isVerified}
+                      verificationTier={user.profile?.verificationTier}
+                      size="xs"
+                    />
                   </div>
                   {conv.lastMessage && (
                     <span className="text-[11px] text-white/40 shrink-0">

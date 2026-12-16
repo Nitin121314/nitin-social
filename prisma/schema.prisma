@@ -98,16 +98,17 @@ model VerificationToken {
 }
 
 model Profile {
-  id         String   @id @default(uuid())
-  userId     String   @unique
-  bio        String?
-  website    String?
-  gender     String?
-  isPrivate  Boolean  @default(false)
-  isVerified Boolean  @default(false)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  bio              String?
+  website          String?
+  gender           String?
+  isPrivate        Boolean  @default(false)
+  isVerified       Boolean  @default(false)
+  verificationTier String   @default("NONE")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model UserSettings {
@@ -657,16 +658,20 @@ model VerificationApplication {
   id                    String                    @id @default(uuid())
   userId                String
   user                  User                      @relation("UserVerificationApplications", fields: [userId], references: [id], onDelete: Cascade)
+  tier                  String                    @default("BLUE")
   applicantType         String                    @default("STANDARD_FOLLOWER_THRESHOLD")
   followerCountAtSubmit Int                       @default(0)
   fullName              String
+  entityName            String?
   category              String
+  tierDetails           Json?
   websiteUrl            String?
   socialLinks           Json?
   publicPresenceNotes   String?                   @db.Text
   justificationReason   String?                   @db.Text
   status                String                    @default("PAYMENT_PENDING")
   rejectionReason       String?                   @db.Text
+  adminNotes            String?                   @db.Text
   reviewerId            String?
   reviewedAt            DateTime?
   createdAt             DateTime                  @default(now())
@@ -675,9 +680,11 @@ model VerificationApplication {
   documents             VerificationDocument[]
   payments              VerificationPayment[]
   subscription          VerificationSubscription?
+  auditLogs             VerificationAuditLog[]
 
   @@index([userId])
   @@index([status])
+  @@index([tier, status])
 }
 
 model VerificationDocument {
@@ -732,6 +739,7 @@ model VerificationSubscription {
   user                User                    @relation("UserVerificationSubscription", fields: [userId], references: [id], onDelete: Cascade)
   applicationId       String                  @unique
   application         VerificationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  tier                String                  @default("BLUE")
   status              String                  @default("ACTIVE")
   currentPeriodStart  DateTime                @default(now())
   currentPeriodEnd    DateTime
@@ -740,6 +748,21 @@ model VerificationSubscription {
 
   @@index([userId])
   @@index([status])
+}
+
+model VerificationAuditLog {
+  id            String                  @id @default(uuid())
+  applicationId String
+  application   VerificationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  actorId       String?
+  action        String
+  fromStatus    String?
+  toStatus      String?
+  note          String?                 @db.Text
+  createdAt     DateTime                @default(now())
+
+  @@index([applicationId, createdAt])
+  @@index([actorId])
 }
 
 

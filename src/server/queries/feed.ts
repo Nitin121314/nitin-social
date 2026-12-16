@@ -72,7 +72,7 @@ export async function getPersonalizedFeedPosts(
     where: feedWhere,
     include: {
       user: {
-        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true } } }
+        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true, verificationTier: true } } }
       },
       media: { orderBy: { order: "asc" } },
       _count: { select: { likes: true, comments: true } },

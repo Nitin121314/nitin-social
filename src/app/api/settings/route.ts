@@ -22,7 +22,7 @@ export async function GET() {
         image: true,
         createdAt: true,
         profile: {
-          select: { bio: true, website: true, gender: true, isPrivate: true, isVerified: true }
+          select: { bio: true, website: true, gender: true, isPrivate: true, isVerified: true, verificationTier: true }
         },
         settings: true,
         blocking: {

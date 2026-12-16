@@ -20,6 +20,11 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription
 } from "@/components/ui/dialog";
 import { useTheme } from "next-themes";
+import { VerificationBadge } from "@/components/ui/VerificationBadge";
+import {
+  getVerificationTierConfig,
+  resolveEffectiveProfileTier,
+} from "@/lib/verification-tiers";
 import {
   changePasswordAction,
   deleteAccountAction,
@@ -43,6 +48,7 @@ interface UserData {
     gender: string | null;
     isPrivate: boolean;
     isVerified: boolean;
+    verificationTier?: string | null;
   } | null;
   settings: {
     pushNotifications: boolean;
@@ -498,17 +504,20 @@ export default function SettingsPage() {
             />
             <SettingRow
               icon={CheckCircle2}
-              title="Blue Tick Verification"
+              title="Account Verification"
               description={
                 profile?.isVerified
-                  ? "Verified Account • Active"
-                  : "Apply for verified badge & subscription (₹299/mo)"
+                  ? `${getVerificationTierConfig(resolveEffectiveProfileTier(profile)).label} • Active`
+                  : "Apply for Blue, Red Business, or Gold Official verification"
               }
               right={
                 profile?.isVerified ? (
-                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                    Verified
-                  </span>
+                  <VerificationBadge
+                    isVerified={profile.isVerified}
+                    verificationTier={profile.verificationTier}
+                    size="xs"
+                    showLabel
+                  />
                 ) : (
                   <ChevronRight className="h-4 w-4 text-white/30" />
                 )

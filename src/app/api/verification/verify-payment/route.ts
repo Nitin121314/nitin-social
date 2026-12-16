@@ -68,6 +68,17 @@ export async function POST(req: Request) {
       );
     }
 
+    if (paymentRecord.application.tier !== "BLUE") {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Payment verification is only permitted for Blue Tick applications. Red Tick and Gold Tick do not support online payment.",
+        },
+        { status: 400 }
+      );
+    }
+
     // 4. Update payment and application atomically
     // IMPORTANT: Payment NEVER automatically grants Blue Tick or sets isVerified = true.
     // It strictly transitions status to "UNDER_REVIEW" pending manual admin review.
@@ -86,6 +97,17 @@ export async function POST(req: Request) {
         where: { id: applicationId },
         data: {
           status: "UNDER_REVIEW",
+        },
+      });
+
+      await tx.verificationAuditLog.create({
+        data: {
+          applicationId,
+          actorId: userId,
+          action: "PAYMENT_VERIFIED",
+          fromStatus: paymentRecord.application.status,
+          toStatus: "UNDER_REVIEW",
+          note: "Blue Tick payment verified; application submitted for admin review.",
         },
       });
 

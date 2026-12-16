@@ -6,6 +6,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { VerificationBadge } from "@/components/ui/VerificationBadge";
 
 export function SearchInterface() {
   const [query, setQuery] = useState("");
@@ -111,12 +112,11 @@ export function SearchInterface() {
                       <div className="flex flex-col overflow-hidden">
                         <span className="font-semibold text-white text-sm truncate flex items-center gap-1">
                           {user.username}
-                          {user.profile?.isVerified && (
-                            <svg className="w-3.5 h-3.5 text-blue-500" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M10.15 1.55c1.13-.8 2.57-.8 3.7 0l1.24.88c.44.31 1 .43 1.53.31l1.48-.34c1.35-.31 2.65.65 2.8 2.03l.18 1.5c.06.53.35 1 .8 1.33l1.24.88c1.13.8 1.48 2.3.77 3.42l-.76 1.3c-.27.46-.35 1.02-.2 1.54l.43 1.46c.38 1.32-.4 2.68-1.74 3.03l-1.46.38c-.52.14-1 .47-1.31.91l-.8 1.25c-.75 1.16-2.25 1.46-3.4.7l-1.3-.86c-.46-.3-1.03-.35-1.55-.17l-1.42.48c-1.3.44-2.7-.4-3.05-1.74l-.38-1.46c-.14-.52-.47-1-.91-1.31l-1.25-.8c-1.16-.75-1.46-2.25-.7-3.4l.86-1.3c.3-.46.35-1.03.17-1.55l-.48-1.42c-.44-1.3.4-2.7 1.74-3.05l1.46-.38c.52-.14 1-.47 1.31-.91l.8-1.25c.75-1.16 2.25-1.46 3.4-.7l1.3.86z"/>
-                              <path fill="#000" d="M10.2 15.6l-3.3-3.3 1.4-1.4 1.9 1.9 5.3-5.3 1.4 1.4z"/>
-                            </svg>
-                          )}
+                          <VerificationBadge
+                            isVerified={user.profile?.isVerified}
+                            verificationTier={user.profile?.verificationTier}
+                            size="xs"
+                          />
                         </span>
                         <span className="text-xs text-white/50 truncate">{user.name}</span>
                       </div>

@@ -34,7 +34,7 @@ export async function getExplorePosts(userId: string, skip = 0, limit = 21) {
     },
     include: {
       user: {
-        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true } } }
+        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true, verificationTier: true } } }
       },
       media: { orderBy: { order: "asc" } },
       _count: { select: { likes: true, comments: true } }
@@ -87,7 +87,7 @@ export async function getHashtagPosts(tag: string, userId: string, skip = 0, lim
     },
     include: {
       user: {
-        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true } } }
+        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true, verificationTier: true } } }
       },
       media: { orderBy: { order: "asc" } },
       _count: { select: { likes: true, comments: true } }

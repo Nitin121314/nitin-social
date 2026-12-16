@@ -41,6 +41,17 @@ export async function POST(req: Request) {
       );
     }
 
+    if (application.tier !== "BLUE") {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Online payment is only required for Blue Tick applications. Red Tick and Gold Tick applications are manually reviewed without online payment.",
+        },
+        { status: 400 }
+      );
+    }
+
     // If already under review, approved, or expired
     if (application.status === "UNDER_REVIEW") {
       return NextResponse.json(

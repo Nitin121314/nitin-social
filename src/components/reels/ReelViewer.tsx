@@ -9,6 +9,7 @@ import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { toggleReelLikeAction, toggleReelSaveAction, fetchReelsAction } from "@/app/actions/reels";
 import { ReelComments } from "./ReelComments";
+import { VerificationBadge } from "@/components/ui/VerificationBadge";
 
 interface Reel {
   id: string;
@@ -18,6 +19,10 @@ interface Reel {
     id: string;
     username: string | null;
     image: string | null;
+    profile?: {
+      isVerified?: boolean | null;
+      verificationTier?: string | null;
+    } | null;
   };
   _count: {
     likes: number;
@@ -439,8 +444,13 @@ function ReelItem({ reel, currentUserId }: { reel: Reel, currentUserId: string }
       {/* User info and caption */}
       <div className="absolute bottom-[calc(env(safe-area-inset-bottom,16px)+64px)] md:bottom-[calc(env(safe-area-inset-bottom,16px)+24px)] left-4 pr-[70px] text-white flex flex-col gap-3 z-20 max-w-[80%] pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
-          <Link href={`/${reel.user.username}`} className="font-bold text-base md:text-lg hover:text-blue-400 transition-colors drop-shadow-lg drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]" onClick={(e) => e.stopPropagation()}>
-            @{reel.user.username}
+          <Link href={`/${reel.user.username}`} className="font-bold text-base md:text-lg hover:text-blue-400 transition-colors drop-shadow-lg drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <span>@{reel.user.username}</span>
+            <VerificationBadge
+              isVerified={reel.user.profile?.isVerified}
+              verificationTier={reel.user.profile?.verificationTier}
+              size="sm"
+            />
           </Link>
         </div>
         

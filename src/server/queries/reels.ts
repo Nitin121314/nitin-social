@@ -46,7 +46,7 @@ export async function getReels(userId: string, skip = 0, limit = 10) {
     },
     include: {
       user: {
-        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true } } }
+        select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true, verificationTier: true } } }
       },
       audio: true,
       _count: { select: { likes: true, comments: true } },

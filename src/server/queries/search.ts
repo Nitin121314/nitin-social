@@ -25,7 +25,7 @@ export async function searchUsers(query: string, currentUserId: string, limit = 
       name: true,
       image: true,
       profile: {
-        select: { isVerified: true }
+        select: { isVerified: true, verificationTier: true }
       }
     }
   });

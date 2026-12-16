@@ -22,6 +22,7 @@ export async function getUserConversations(userId: string) {
               profile: {
                 select: {
                   isVerified: true,
+                  verificationTier: true,
                 }
               }
             },
@@ -104,6 +105,7 @@ export async function getConversation(conversationId: string, userId: string) {
               profile: {
                 select: {
                   isVerified: true,
+                  verificationTier: true,
                 }
               }
             },

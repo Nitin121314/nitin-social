@@ -9,8 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import { Grid, Bookmark, Film, Settings, Camera,
-  Globe, BadgeCheck, Lock, Heart, MessageCircle, Archive
+  Globe, Lock, Heart, MessageCircle, Archive
 } from "lucide-react";
+import { VerificationBadge } from "@/components/ui/VerificationBadge";
 import Link from "next/link";
 import Image from "next/image";
 import FollowButton from "./FollowButton";
@@ -70,6 +71,7 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
           gender: true,
           isPrivate: true,
           isVerified: true,
+          verificationTier: true,
         },
       },
       _count: {
@@ -262,9 +264,11 @@ export default async function ProfilePage({ params }: { params: Promise<{ userna
               <h1 className="text-xl md:text-2xl font-bold text-white tracking-tight truncate">
                 @{userProfile.username}
               </h1>
-              {userProfile.profile?.isVerified && (
-                <BadgeCheck className="h-5 w-5 text-blue-400 flex-shrink-0" />
-              )}
+              <VerificationBadge
+                isVerified={userProfile.profile?.isVerified}
+                verificationTier={userProfile.profile?.verificationTier}
+                size="md"
+              />
             </div>
 
             {isOwnProfile ? (

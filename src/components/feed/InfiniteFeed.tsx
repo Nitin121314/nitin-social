@@ -9,7 +9,7 @@ import { Prisma } from "@prisma/client";
 type FeedPostType = Prisma.PostGetPayload<{
   include: {
     user: {
-      select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true } } }
+      select: { id: true, username: true, name: true, image: true, profile: { select: { isVerified: true, verificationTier: true } } }
     },
     media: true,
     _count: { select: { likes: true, comments: true } }

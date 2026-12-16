@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { GlassCard } from "@/components/ui/glass-card";
-import { Heart, MessageCircle, Send, Bookmark, MoreHorizontal, Trash2, AlertCircle, BadgeCheck } from "lucide-react";
+import { Heart, MessageCircle, Send, Bookmark, MoreHorizontal, Trash2, AlertCircle } from "lucide-react";
+import { VerificationBadge } from "@/components/ui/VerificationBadge";
 import Link from "next/link";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
@@ -21,6 +22,7 @@ interface PostCardProps {
       image: string | null;
       profile?: {
         isVerified?: boolean;
+        verificationTier?: string | null;
       } | null;
     };
     media: { url: string; type: string }[];
@@ -113,9 +115,11 @@ export function PostCard({ post, currentUserId }: PostCardProps) {
           <div className="flex flex-col">
             <span className="font-semibold text-sm hover:text-blue-400 transition-colors flex items-center gap-1">
               {post.user.username}
-              {post.user.profile?.isVerified && (
-                <BadgeCheck className="w-4 h-4 text-blue-400 shrink-0" />
-              )}
+              <VerificationBadge
+                isVerified={post.user.profile?.isVerified}
+                verificationTier={post.user.profile?.verificationTier}
+                size="sm"
+              />
             </span>
           </div>
         </Link>
@@ -262,9 +266,11 @@ export function PostCard({ post, currentUserId }: PostCardProps) {
           <div className="text-sm text-white/90 w-full break-words">
             <Link href={`/${post.user.username}`} className="font-semibold mr-2 hover:text-blue-400 transition-colors inline-flex items-center gap-1 align-baseline">
               <span>{post.user.username}</span>
-              {post.user.profile?.isVerified && (
-                <BadgeCheck className="w-3.5 h-3.5 text-blue-400 shrink-0 inline" />
-              )}
+              <VerificationBadge
+                isVerified={post.user.profile?.isVerified}
+                verificationTier={post.user.profile?.verificationTier}
+                size="xs"
+              />
             </Link>
             <span className="text-white/70">
               {post.caption.split(/(#[a-zA-Z0-9_]+)/g).map((part, i) => {

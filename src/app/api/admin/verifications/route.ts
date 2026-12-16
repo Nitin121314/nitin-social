@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import prisma from "@/lib/prisma";
+import { isActiveVerificationTier } from "@/lib/verification-tiers";
 
 export async function GET(req: Request) {
   try {
@@ -10,7 +11,6 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    // Role check: Strictly ADMIN
     const currentUser = await prisma.user.findUnique({
       where: { id: session.user.id },
       select: { role: true },
@@ -24,11 +24,22 @@ export async function GET(req: Request) {
     }
 
     const { searchParams } = new URL(req.url);
-    const filterStatus = searchParams.get("status") || "UNDER_REVIEW";
+    const filterStatus = (searchParams.get("status") || "UNDER_REVIEW").trim().toUpperCase();
+    const filterTier = (searchParams.get("tier") || "ALL").trim().toUpperCase();
 
-    const whereClause: { status?: string } = {};
+    const whereClause: { status?: string; tier?: string } = {};
     if (filterStatus !== "ALL") {
       whereClause.status = filterStatus;
+    }
+
+    if (filterTier !== "ALL") {
+      if (!isActiveVerificationTier(filterTier)) {
+        return NextResponse.json(
+          { success: false, error: "Invalid tier filter. Must be BLUE, RED, GOLD, or ALL." },
+          { status: 400 }
+        );
+      }
+      whereClause.tier = filterTier;
     }
 
     const applications = await prisma.verificationApplication.findMany({
@@ -45,12 +56,14 @@ export async function GET(req: Request) {
             profile: {
               select: {
                 isVerified: true,
+                verificationTier: true,
                 bio: true,
               },
             },
           },
         },
         documents: {
+          orderBy: { createdAt: "asc" },
           select: {
             id: true,
             documentType: true,
@@ -61,6 +74,7 @@ export async function GET(req: Request) {
           },
         },
         payments: {
+          orderBy: { createdAt: "desc" },
           select: {
             id: true,
             razorpayOrderId: true,
@@ -74,9 +88,23 @@ export async function GET(req: Request) {
         subscription: {
           select: {
             id: true,
+            tier: true,
             status: true,
             currentPeriodStart: true,
             currentPeriodEnd: true,
+          },
+        },
+        auditLogs: {
+          orderBy: { createdAt: "desc" },
+          take: 10,
+          select: {
+            id: true,
+            action: true,
+            fromStatus: true,
+            toStatus: true,
+            note: true,
+            createdAt: true,
+            actorId: true,
           },
         },
       },
