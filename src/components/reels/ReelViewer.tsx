@@ -44,7 +44,11 @@ export function ReelViewer({ initialReels, currentUserId }: { initialReels: Reel
     setLoadingMore(true);
     try {
       const data = await fetchReelsAction(page);
-      setReels(prev => [...prev, ...data.reels]);
+      setReels((prev) => {
+        const existingIds = new Set(prev.map((r) => r.id));
+        const nextItems = data.reels.filter((r) => !existingIds.has(r.id));
+        return [...prev, ...nextItems];
+      });
       setHasMore(data.hasMore);
       setPage(prev => prev + 1);
     } catch (error) {
